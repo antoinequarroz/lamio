@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { AlfredError, callEntry, callsConfigured, callStatus, createCallRoom } from "@/server/alfred";
+import { AlfredError, callEntry, callsConfigured, createCallRoom } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
-import { enterCall, ringingNow } from "@/server/call-entry";
-import { callAnswered, missedCallAlert, ongoingCallAlert, settleCall, stillRings } from "@/server/calls";
+import { enterCall, rangOut, ringingNow } from "@/server/call-entry";
+import { settleCall, stillRings } from "@/server/calls";
 import { accessTo, addMessage, audienceOf, callTitle, RING_MS, ringAudience, ringingCalls } from "@/server/db";
 import { publish } from "@/server/events";
 import { body, fail, unauthorized } from "@/server/http";
@@ -26,8 +26,7 @@ export async function POST(req: Request, { params }: Params) {
   if (!me) return unauthorized();
   if (!callsConfigured()) return fail("Les appels ne sont pas branchés", 404);
   const { id } = await params;
-  const kind = accessTo(id, me.id);
-  if (!kind) return fail("Conversation introuvable", 404);
+  if (!accessTo(id, me.id)) return fail("Conversation introuvable", 404);
   // Each call makes a room in Alfred and rings an iPhone with its sound: not in a loop.
   if (!withinRate(`call:${me.id}`, 6)) return fail("Trop d'appels en peu de temps. Réessaie dans une minute.", 429);
   const video = (await body(req)).video !== false;
@@ -62,7 +61,7 @@ export async function POST(req: Request, { params }: Params) {
         urgent: true,
         expiresAt: Date.now() + RING_MS,
       });
-      setTimeout(() => void rangOut(room.slug, id, me.name, kind === "dm" ? null : title, ring).catch(() => undefined), RING_MS).unref();
+      setTimeout(() => void rangOut(room.slug, id, me.id, ring).catch(() => undefined), RING_MS).unref();
     }
     // `rings`: who hears it ring, so the caller's screen says "Sonnerie" and not just "en attente".
     return NextResponse.json({ call: message.call, rings: ring, entry } satisfies StartedCall);
@@ -79,19 +78,4 @@ export async function POST(req: Request, { params }: Params) {
 async function answer(ringing: RingingCall, me: { id: string; name: string }): Promise<StartedCall | null> {
   const entry = await enterCall(ringing.call.slug, me);
   return entry && { call: ringing.call, rings: [], entry };
-}
-
-/**
- * The call has rung its time. On the iPhones it still rang for, "… t'appelle" becomes "Appel manqué",
- * or "Appel en cours" when others answered it and are in it: that one can still be joined.
- * (When the caller hangs up first, the cancel route has said so already, and nothing rings any more.)
- */
-async function rangOut(slug: string, conversationId: string, callerName: string, where: string | null, ring: string[]) {
-  const waiting = () => ring.filter((userId) => stillRings(slug, userId));
-  if (!waiting().length) return;
-  // Alfred does not say: not known, a missed call.
-  const on = callAnswered(slug) && ((await callStatus(slug).catch(() => null))?.live ?? 0) > 0;
-  // Read again: someone may have answered while Alfred was asked.
-  const still = waiting();
-  if (still.length) void pushAlert(still, on ? ongoingCallAlert(slug, conversationId, callerName, where) : missedCallAlert(slug, conversationId, callerName));
 }

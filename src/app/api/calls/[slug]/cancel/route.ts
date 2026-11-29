@@ -25,7 +25,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   if (callAnswered(slug) && ((await callStatus(slug).catch(() => null))?.live ?? 0) >= 2) return NextResponse.json({ ok: true });
   const ring = ringAudience(conversationId, me.id);
   // Who had neither answered nor declined while it rang: for them it is a missed call. (Once it has
-  // rung out they were told already, by the timer set when the call started.)
+  // rung its time, telling them is for the timer set when the call started: it has told them, or it
+  // is still asking Alfred and will see this hang-up.)
   const waiting = callStartedBy(slug, me.id) ? ring.filter((id) => stillRings(slug, id)) : [];
   // Said twice when the page closes (the button, then the page going away): once is enough.
   if (cancelCall(slug)) {

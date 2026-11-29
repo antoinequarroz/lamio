@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { POST as eventDoor } from "@/app/api/calendar/video/[slug]/join/route";
 import { POST as start } from "@/app/api/conversations/[id]/call/route";
 import type { CallEntry, CallStatus, RingingCall, ServerEvent, StartedCall } from "@/lib/types";
+import { stillRings } from "@/server/calls";
 import * as store from "@/server/db";
 import { subscribe } from "@/server/events";
 import { pushAlert } from "@/server/push/alert";
@@ -268,6 +269,8 @@ describe("lancer un appel", () => {
     expect(alerts()).toEqual([{ to: "Bob", id: `call-${slug}`, title: "Ana t'appelle", body: "Appel audio dans Lamio. Touche pour répondre.", url: `/c/${dm}`, thread: "call", urgent: true, expiresAt: T0 + 45_000 }]);
     expect(await ringingFor(b)).toEqual([{ call: started.body.call, conversationId: dm, messageId: expect.any(Number), fromId: a.id, at: new Date(T0).toISOString(), ringsFor: 45_000 }]);
     expect(await ringingFor(a)).toEqual([]);
+    // For the ring, the caller has dealt with the call from its start: settled, like someone who took it. But not an answer:
+    expect(stillRings(slug, a.id)).toBe(false);
     // The room counts nobody yet (the caller is still connecting): were that entry an answer, the call would read "ended" four seconds later.
     await wait(10_000);
     expect(await stateFor(b, slug)).toEqual({ status: "open", live: 0, cancelled: false, declined: [] });
@@ -284,23 +287,26 @@ describe("lancer un appel", () => {
     const { a, b, dm } = direct();
     const heard = hear(a, b);
     const refusals: [Partial<Record<Asked, Forced>>, number, string][] = [
-      [{ door: { status: 503, body: { error: "Le serveur de visio ne répond pas. Réessayez dans un instant." } } }, 503, "Le serveur de visio ne répond pas. Réessayez dans un instant."],
-      // Full, and too many entries: said in Lamio's words.
-      [{ door: { status: 409, body: { error: "Cette visio est complète (4 participants au plus)." } } }, 409, "Cet appel est complet. Réessaie quand quelqu'un l'aura quitté."],
-      [{ door: { status: 429, body: { error: "Trop de demandes." } } }, 429, "Trop d'entrées dans des appels en peu de temps. Réessaie dans quelques minutes."],
+      // The video server down, the room full, too many entries: Alfred's door says those to a visitor ("Réessayez…"), Lamio in its own words.
+      [{ door: { status: 503, body: { error: "Le serveur de visio ne répond pas. Réessayez dans un instant.", code: "server_unavailable" } } }, 503, "Le serveur de visio ne répond pas. Réessaie dans un instant."],
+      [{ door: { status: 409, body: { error: "Cette visio est complète (4 participants au plus).", code: "full" } } }, 409, "Cet appel est complet. Réessaie quand quelqu'un l'aura quitté."],
+      [{ door: { status: 429, body: { error: "Trop de demandes. Réessayez un peu plus tard.", code: "rate_limited" } } }, 429, "Trop d'entrées dans des appels en peu de temps. Réessaie dans quelques minutes."],
+      // Its other refusals are said as they are.
+      [{ door: { status: 503, body: { error: "La visio n'est pas disponible pour le moment.", code: "unavailable" } } }, 503, "La visio n'est pas disponible pour le moment."],
       [{ door: "down" }, 502, "Alfred ne répond pas pour l'instant"],
       // And when Alfred gives no pass, or no room.
       [{ passes: { status: 503, body: { error: "La visio n'est pas disponible pour le moment." } } }, 502, "La visio n'est pas disponible pour le moment."],
       [{ rooms: { status: 500, body: { error: "panne" } } }, 502, "panne"],
     ];
-    for (const [forced, status, error] of refusals) {
+    // Ana and Bob in turn: one person starts six calls a minute at most.
+    for (const [i, [forced, status, error]] of refusals.entries()) {
       alfred.forced = forced;
-      expect(await startCall(a, dm)).toEqual({ status, body: { error } });
+      expect(await startCall(i % 2 ? b : a, dm)).toEqual({ status, body: { error } });
     }
     expect(store.listMessages(dm).messages).toEqual([]);
     expect(heard).toEqual([]);
     expect(told()).toEqual([]);
-    expect(await ringingFor(b)).toEqual([]);
+    for (const who of [a, b]) expect(await ringingFor(who)).toEqual([]);
     await wait(46_000);
     expect(told()).toEqual([]);
   });
@@ -310,6 +316,15 @@ describe("lancer un appel", () => {
     const bob = person("Bob");
     expect((await startCall(lea, store.openDm(lea.id, bob.id).id)).status).toBe(200);
     expect(asks("passes").map((x) => x.body)).toEqual([{ name: "Léa 3" }]);
+  });
+
+  it("un appel vidéo, sauf quand l'audio seul est demandé", async () => {
+    const { a, dm } = direct();
+    // Nothing said, or video asked: a video call, whose card says nothing more. Only { video: false } makes an audio call, and its card says so.
+    for (const video of [undefined, true]) expect((await startCall(a, dm, video)).body.call).not.toHaveProperty("video");
+    expect((await startCall(a, dm, false)).body.call.video).toBe(false);
+    expect(store.listMessages(dm).messages.map((m) => m.call?.video)).toEqual([undefined, undefined, false]);
+    expect(alerts().map((x) => x.body)).toEqual(["Appel vidéo dans Lamio. Touche pour répondre.", "Appel vidéo dans Lamio. Touche pour répondre.", "Appel audio dans Lamio. Touche pour répondre."]);
   });
 
   it("pas plus de six appels lancés par minute et par personne : le septième n'est pas demandé à Alfred", async () => {
@@ -500,6 +515,77 @@ describe("répondre", () => {
     await wait(25_000);
     expect(told()).toEqual(["Ana t'appelle → Bob", "Appel manqué d'Ana → Bob"]);
   });
+
+  it("entrée refusée alors que la 45e seconde est passée : sa minuterie m'avait laissé de côté, mon iPhone apprend l'appel manqué", async () => {
+    const { a, b, dm } = direct();
+    const { slug } = (await startCall(a, dm)).body.call;
+    await wait(44_900);
+    alfred.forced = { door: "down" };
+    const open = hold("door");
+    as(b);
+    const pending = read(join(post(), at(slug)));
+    await settle();
+    expect(alfred.held).toBe(1);
+    // The ring ends while Bob is entering: its timer says nothing to someone who counts as answering.
+    await wait(200);
+    expect(told()).toEqual(["Ana t'appelle → Bob"]);
+    open();
+    expect(await pending).toEqual({ status: 502, body: { error: "Alfred ne répond pas pour l'instant" } });
+    // He did not get in, and nothing is left to tell him later: said now, once.
+    expect(alerts().slice(1)).toEqual([{ to: "Bob", id: `call-${slug}`, title: "Appel manqué d'Ana", body: "Touche pour ouvrir la conversation et rappeler.", url: `/c/${dm}`, thread: "call", quiet: true }]);
+    await wait(60_000);
+    expect(told()).toHaveLength(2);
+  });
+
+  it("… et quand l'appel se poursuit sans moi (salle pleine) : « Appel en cours », comme pour ceux qui n'ont pas bougé", async () => {
+    const { people, id } = group(4);
+    const [a, b, , d] = people;
+    const { slug } = (await startCall(a, id)).body.call;
+    await ask(b, join, slug);
+    alfred.live = 2;
+    await wait(44_900);
+    alfred.forced = { door: { status: 409, body: { error: "Cette visio est complète (4 participants au plus).", code: "full" } } };
+    const open = hold("door");
+    as(d);
+    const pending = read(join(post(), at(slug)));
+    await settle();
+    expect(alfred.held).toBe(1);
+    await wait(200);
+    expect(told().slice(2)).toEqual(["Appel en cours → Cleo"]);
+    open();
+    expect((await pending).status).toBe(409);
+    await settle();
+    expect(told().slice(2)).toEqual(["Appel en cours → Cleo", "Appel en cours → Dan"]);
+    expect(alerts()[3]).toEqual({ to: "Dan", id: `call-${slug}`, title: "Appel en cours", body: "Ana est en appel dans #equipe. Touche pour rejoindre.", url: `/c/${id}`, thread: "call", quiet: true });
+    // Refused a moment later, he is not told a second time: the ring is over, and its word has been said.
+    expect((await ask(d, join, slug)).status).toBe(409);
+    await wait(60_000);
+    expect(told()).toHaveLength(4);
+  });
+
+  it("deux de mes appareils acceptent au même instant, l'un est refusé et l'autre entre : mon iPhone apprend que j'ai répondu", async () => {
+    const { a, b, dm } = direct();
+    const { slug } = (await startCall(a, dm)).body.call;
+    const heard = hear(a, b);
+    const open = hold("door");
+    as(b);
+    const refused = read(join(post(), at(slug)));
+    await settle();
+    expect(alfred.held).toBe(1);
+    // Only that first request stays held, and Alfred will refuse it: the second device gets in meanwhile.
+    alfred.gate = null;
+    expect((await ask(b, join, slug)).status).toBe(200);
+    expect(heard).toEqual(["Bob: answered"]);
+    // Not said by this one: the call no longer rang for Bob when it came, he was entering on the first device.
+    expect(told()).toEqual(["Ana t'appelle → Bob"]);
+    alfred.forced = { door: "down" };
+    open();
+    expect((await refused).status).toBe(502);
+    expect(alerts().slice(1)).toEqual([{ to: "Bob", id: `call-${slug}`, title: "Appel d'Ana", body: "Tu as répondu.", url: `/c/${dm}`, thread: "call", quiet: true }]);
+    expect(await ringingFor(b)).toEqual([]);
+    await wait(46_000);
+    expect(told()).toHaveLength(2);
+  });
 });
 
 describe("refuser", () => {
@@ -520,6 +606,26 @@ describe("refuser", () => {
     // At the 45th second it is a missed call for Cleo alone.
     await wait(45_000);
     expect(told()).toEqual(["Ana t'appelle → Bob, Cleo", "Appel d'Ana → Bob", "Appel manqué d'Ana → Cleo"]);
+  });
+
+  it("« Refuser » sur un appareil pendant qu'un autre des miens demande à entrer : mon iPhone apprend le refus quand cette entrée échoue", async () => {
+    const { a, b, dm } = direct();
+    const { slug } = (await startCall(a, dm)).body.call;
+    alfred.forced = { door: "down" };
+    const open = hold("door");
+    as(b);
+    const entering = read(join(post(), at(slug)));
+    await settle();
+    expect(alfred.held).toBe(1);
+    // The refusal finds Bob entering: nothing rings for him then, and nothing is said to his iPhone yet.
+    expect(await ask(b, decline, slug)).toEqual({ status: 200, body: { ok: true } });
+    expect(told()).toEqual(["Ana t'appelle → Bob"]);
+    open();
+    expect((await entering).status).toBe(502);
+    expect(alerts().slice(1)).toEqual([{ to: "Bob", id: `call-${slug}`, title: "Appel d'Ana", body: "Tu as refusé cet appel.", url: `/c/${dm}`, thread: "call", quiet: true }]);
+    expect(await stateFor(a, slug)).toEqual({ status: "open", live: 0, cancelled: false, declined: [b.id] });
+    await wait(46_000);
+    expect(told()).toHaveLength(2);
   });
 
   it("la sonnerie et le refus comptent les mêmes personnes : canal privé de 7, 8 et 9", async () => {
@@ -679,6 +785,57 @@ describe("à la 45e seconde", () => {
     await settle();
     expect(told()).toEqual([]);
   });
+
+  it("celui qui appelle raccroche pendant qu'on interroge Alfred : « Appel manqué » à ceux pour qui il sonnait jusque-là, pas « Appel en cours »", async () => {
+    const { people, id } = group(4);
+    const [a, b] = people;
+    const { slug } = (await startCall(a, id)).body.call;
+    await ask(b, join, slug);
+    alfred.live = 1;
+    vi.mocked(pushAlert).mockClear();
+    const heard = hear(...people);
+    const open = hold("room");
+    await wait(45_000);
+    expect(alfred.held).toBe(1);
+    // Only the timer's question stays held: the cancel route asks Alfred too (Bob answered), and is answered.
+    alfred.gate = null;
+    expect(await ask(a, cancel, slug)).toEqual({ status: 200, body: { ok: true } });
+    expect(heard).toEqual(["Ana: cancelled", "Bob: cancelled", "Cleo: cancelled", "Dan: cancelled"]);
+    // The call has rung its time: the cancel route tells no iPhone, it leaves that to the timer.
+    expect(told()).toEqual([]);
+    open();
+    await settle();
+    expect(alerts()).toEqual([{ to: "Cleo, Dan", id: `call-${slug}`, title: "Appel manqué d'Ana", body: "Touche pour ouvrir la conversation et rappeler.", url: `/c/${id}`, thread: "call", quiet: true }]);
+    expect(await stateFor(b, slug)).toEqual({ status: "ended", live: 0, cancelled: true, declined: [] });
+  });
+
+  it("celui qui entrait est refusé pendant qu'on interroge Alfred : son entrée le lui dit, la minuterie ne le redit pas", async () => {
+    const { people, id } = group(4);
+    const [a, b, , d] = people;
+    const { slug } = (await startCall(a, id)).body.call;
+    await ask(b, join, slug);
+    alfred.live = 2;
+    await wait(44_900);
+    vi.mocked(pushAlert).mockClear();
+    // Dan is entering when the ring ends: its timer leaves him out, and its question to Alfred is held in turn.
+    const refuse = hold("door");
+    as(d);
+    const pending = read(join(post(), at(slug)));
+    await settle();
+    const resume = hold("room");
+    await wait(200);
+    expect(alfred.held).toBe(2);
+    expect(told()).toEqual([]);
+    alfred.forced = { door: { status: 409, body: { error: "Cette visio est complète (4 participants au plus).", code: "full" } } };
+    // His own question to Alfred, after the refusal, is not held: only the timer's still is.
+    refuse();
+    expect((await pending).status).toBe(409);
+    await settle();
+    expect(told()).toEqual(["Appel en cours → Dan"]);
+    resume();
+    await settle();
+    expect(told()).toEqual(["Appel en cours → Dan", "Appel en cours → Cleo"]);
+  });
 });
 
 describe("l'état d'un appel", () => {
@@ -777,6 +934,8 @@ describe("la porte de la salle d'un événement", () => {
   it("ouvre la salle d'un événement, avec le même passage gardé par personne ; une date impossible répond 404", async () => {
     const a = person("Ana", true);
     const b = person("Bob");
+    const c = person("Cleo");
+    store.setModuleAccess("agenda", c.id, true);
     const slug = "evnt-room-2345";
     alfred.events = [eventWith(slug)];
     const one = await door(a, slug);
@@ -784,6 +943,12 @@ describe("la porte de la salle d'un événement", () => {
     expect((await door(a, slug)).body.token).toBe(one.body.token);
     expect(asks("passes")).toHaveLength(1);
     expect(asks("door")).toHaveLength(2);
+    // Someone else has their own pass: for Alfred two participants, and neither takes the other's place in the room.
+    const other = await door(c, slug);
+    expect(other.status).toBe(200);
+    expect(other.body.token).not.toBe(one.body.token);
+    expect((await door(c, slug)).body.token).toBe(other.body.token);
+    expect(asks("passes").map((x) => x.body)).toEqual([{ name: "Ana" }, { name: "Cleo" }]);
     // Who has no access to the calendar does not get in.
     expect((await door(b, slug)).status).toBe(403);
     const asked = alfred.asked.length;
