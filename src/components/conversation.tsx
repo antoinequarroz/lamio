@@ -109,6 +109,8 @@ export function ConversationView({ id }: { id: string }) {
     }
   }, [messages]);
 
+  useStickOnLoad(scroller, stick);
+
   // Stable, so the thread panel does not reload each time this view renders.
   const closeThread = useCallback(() => setThreadId(null), []);
   // Swiping from the edge on a phone: closes the thread, else back to the list.
@@ -278,6 +280,22 @@ export function ConversationView({ id }: { id: string }) {
   );
 }
 
+/**
+ * An image that finishes loading grows the list after the first scroll: stay at the bottom when the
+ * reader was there. "load" does not bubble, so it is caught on the way down.
+ */
+function useStickOnLoad(scroller: React.RefObject<HTMLDivElement | null>, stick: React.RefObject<boolean>) {
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onLoad = (e: Event) => {
+      if (stick.current && e.target instanceof HTMLImageElement) el.scrollTop = el.scrollHeight;
+    };
+    el.addEventListener("load", onLoad, true);
+    return () => el.removeEventListener("load", onLoad, true);
+  }, [scroller, stick]);
+}
+
 /** Scrolls to a message and lights it up for a moment. */
 function flash(container: HTMLElement | null, messageId: number) {
   const el = container?.querySelector(`[data-message="${messageId}"]`);
@@ -336,6 +354,7 @@ function ThreadPanel({ conversationId, parentId, where, onClose, onParentChange,
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [replies]);
+  useStickOnLoad(scroller, stick);
 
   const loaded = replies !== null;
   useEffect(() => {
