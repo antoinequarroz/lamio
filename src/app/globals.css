@@ -240,11 +240,14 @@ body::before {
   color: var(--accent-ink);
 }
 
-/* Keyboard focus, everywhere: a soft accent ring that follows the corners. Zero specificity, so a
-   component that draws its own focus (outline-none + a ring) keeps it. */
-:where(button, a, summary, select, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="radio"], [role="switch"], [tabindex]):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+/* Keyboard focus, everywhere: a soft accent ring that follows the corners. In the base layer, so a
+   component that draws its own focus (outline-none + a ring, in the utilities layer) keeps it alone:
+   outside any layer, this rule would win over every utility and draw a second ring. */
+@layer base {
+  :where(button, a, summary, select, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="radio"], [role="switch"], [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 input[type="checkbox"],

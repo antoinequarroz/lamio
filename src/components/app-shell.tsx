@@ -3,7 +3,7 @@
 import { ArrowUpRight, CalendarDays, Hash, LayoutGrid, Lock, Mail, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, SquarePen } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 import { toast, Toaster } from "sonner";
 import { registerIosPush } from "@/lib/ios-push";
 import { deviceNotify } from "@/lib/notifications";
@@ -48,6 +48,8 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { commandOpen, setCommandOpen, dialog, setDialog } = useApp();
   // The sidebar's width, or folded into a narrow rail of icons (⌘\ or the button).
   const [side, setSide] = useStored("app-sidebar", SIDEBAR, (v): v is typeof SIDEBAR => !!v && typeof (v as typeof SIDEBAR).width === "number");
+
+  const phone = useMedia("(max-width: 767px)");
 
   // The iPhone app's push token, registered under this account.
   useEffect(() => registerIosPush(), []);
@@ -96,9 +98,11 @@ function Shell({ children }: { children: React.ReactNode }) {
       {dialog === "channel" && <NewChannelDialog onClose={() => setDialog(null)} />}
       {dialog === "dm" && <NewDmDialog onClose={() => setDialog(null)} />}
       <Toaster
-        position="bottom-right"
+        // At the bottom right on a computer, above the message field and its send button; at the top on
+        // a phone, where the bottom holds the field and the tab bar.
+        position={phone ? "top-center" : "bottom-right"}
         // On the iPhone the page runs under the notch and the home bar: keep toasts clear of them.
-        offset={{ top: "calc(24px + env(safe-area-inset-top))", right: "calc(24px + env(safe-area-inset-right))", bottom: "calc(24px + env(safe-area-inset-bottom))", left: "calc(24px + env(safe-area-inset-left))" }}
+        offset={{ top: "calc(24px + env(safe-area-inset-top))", right: "calc(24px + env(safe-area-inset-right))", bottom: "calc(112px + env(safe-area-inset-bottom))", left: "calc(24px + env(safe-area-inset-left))" }}
         mobileOffset={{ top: "calc(16px + env(safe-area-inset-top))", right: "calc(16px + env(safe-area-inset-right))", bottom: "calc(16px + env(safe-area-inset-bottom))", left: "calc(16px + env(safe-area-inset-left))" }}
         toastOptions={{ className: "!rounded-[14px] !border-line-strong !bg-surface !text-ink !shadow-pop !font-sans !gap-2.5", classNames: { description: "!text-ink-2", actionButton: "!bg-ink !text-bg !rounded-lg !font-medium !h-7 !px-2.5" } }} />
       <TooltipLayer />
@@ -107,6 +111,19 @@ function Shell({ children }: { children: React.ReactNode }) {
 }
 
 const SIDEBAR = { width: 248, collapsed: false };
+
+/** Whether a media query matches, following its changes (false while rendering on the server). */
+function useMedia(query: string) {
+  return useSyncExternalStore(
+    (onChange) => {
+      const m = window.matchMedia(query);
+      m.addEventListener("change", onChange);
+      return () => m.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
 
 /** The folded sidebar: the sections as icons, with a dot when something is unread. */
 function Rail({ onExpand }: { onExpand: () => void }) {

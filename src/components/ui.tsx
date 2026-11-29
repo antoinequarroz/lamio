@@ -180,8 +180,11 @@ export function Modal({ title, description, onClose, children, className }: { ti
             <h2 className="font-display text-[26px] leading-none tracking-[-0.01em]">{title}</h2>
             {description && <p className="mt-2 text-[13px] leading-snug text-ink-3">{description}</p>}
           </div>
-          <button onClick={onClose} aria-label="Fermer" className="press -mt-1 -mr-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/5 hover:text-ink max-md:rounded-full max-md:bg-ink/[0.07]">
-            <X className="size-4" />
+          {/* On a phone, a 44 px target around a smaller drawn circle. */}
+          <button onClick={onClose} aria-label="Fermer" className="press group/close -mt-1 -mr-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/5 hover:text-ink max-md:-mt-2.5 max-md:-mr-3 max-md:size-11 max-md:rounded-full max-md:hover:bg-transparent">
+            <span className="flex size-8 items-center justify-center rounded-full max-md:bg-ink/[0.07]">
+              <X className="size-4" />
+            </span>
           </button>
         </div>
         {children}
