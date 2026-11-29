@@ -1,86 +1,110 @@
 "use client";
 
-import { ArrowUpRight, MapPin, Repeat, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Trash2, Video } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { addDays, dayKey, timeLabel } from "@/lib/calendar";
+import { addDays, dayKey, joinRoom, parseDay, splitRoom } from "@/lib/calendar";
 import type { CalendarEvent, CalendarInfo, EventInput, RepeatRule } from "@/lib/types";
 import { api, cn } from "@/lib/utils";
-import { Button, Field, inputClass, Modal } from "../ui";
+import { Button, Field, inputClass, Modal, Segmented, selectClass, Switch } from "../ui";
+import { removeEvent, REPEATS } from "./actions";
+import { REACH } from "./parts";
 
-export type Draft = { mode: "new"; start: Date; end: Date; allDay: boolean; calendarId: string; title?: string; description?: string } | { mode: "edit"; event: CalendarEvent };
+/** `fresh`: the event was just drawn in the grid, its title is still to be typed. */
+export type Draft = { mode: "new"; start: Date; end: Date; allDay: boolean; calendarId: string; title?: string; description?: string } | { mode: "edit"; event: CalendarEvent; fresh?: boolean };
 
-const REPEATS: { id: RepeatRule; label: string }[] = [
-  { id: "none", label: "Ne se répète pas" },
-  { id: "daily", label: "Chaque jour" },
-  { id: "weekly", label: "Chaque semaine" },
-  { id: "monthly", label: "Chaque mois" },
-  { id: "yearly", label: "Chaque année" },
+/** The quick lengths under the end time. */
+const LENGTHS = [
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 h" },
+  { minutes: 90, label: "1 h 30" },
+  { minutes: 120, label: "2 h" },
 ];
 
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-/** "2026-11-25" read as a local day. */
-const parseDay = (key: string) => {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d);
-};
-const at = (day: string, time: string) => {
+const day = (key: string) => parseDay(key) ?? new Date(NaN);
+const at = (key: string, time: string) => {
   const [h, m] = time.split(":").map(Number);
-  const d = parseDay(day);
+  const d = day(key);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h || 0, m || 0);
 };
 
-/** The form's starting values: a new event, or the occurrence that was clicked. */
-function initial(draft: Draft) {
+/** The form's starting values: a new event, or the occurrence that was clicked. The room link is kept apart: the place and the notes never show it. */
+function initial(draft: Draft, alfredUrl: string) {
   if (draft.mode === "new") {
-    return { title: draft.title ?? "", calendarId: draft.calendarId, allDay: draft.allDay, startDay: dayKey(draft.start), startTime: hm(draft.start), endDay: dayKey(draft.allDay ? addDays(draft.end, -1) : draft.end), endTime: hm(draft.end), repeat: "none" as RepeatRule, location: "", description: draft.description ?? "" };
+    return { title: draft.title ?? "", calendarId: draft.calendarId, allDay: draft.allDay, startDay: dayKey(draft.start), startTime: hm(draft.start), endDay: dayKey(draft.allDay ? addDays(draft.end, -1) : draft.end), endTime: hm(draft.end), repeat: "none" as RepeatRule, location: "", description: draft.description ?? "", room: null as string | null, wantsRoom: false };
   }
   const e = draft.event;
+  const { location, description, room } = splitRoom(e, alfredUrl);
+  const texts = { location, description, room: room?.url ?? null, wantsRoom: false };
   if (e.allDay) {
     // Alfred's end date is excluded; the form shows the last day.
-    return { title: e.title, calendarId: e.calendarId, allDay: true, startDay: e.start, startTime: "09:00", endDay: dayKey(addDays(parseDay(e.end), -1)), endTime: "10:00", repeat: e.repeat, location: e.location, description: e.description };
+    return { title: e.title, calendarId: e.calendarId, allDay: true, startDay: e.start, startTime: "09:00", endDay: dayKey(addDays(day(e.end), -1)), endTime: "10:00", repeat: e.repeat, ...texts };
   }
   const start = new Date(e.start);
   const end = new Date(e.end);
-  return { title: e.title, calendarId: e.calendarId, allDay: false, startDay: dayKey(start), startTime: hm(start), endDay: dayKey(end), endTime: hm(end), repeat: e.repeat, location: e.location, description: e.description };
+  return { title: e.title, calendarId: e.calendarId, allDay: false, startDay: dayKey(start), startTime: hm(start), endDay: dayKey(end), endTime: hm(end), repeat: e.repeat, ...texts };
 }
 
-export function EventDialog({ draft, calendars, writable, alfredUrl, onClose, onSaved }: { draft: Draft; calendars: CalendarInfo[]; writable: boolean; alfredUrl: string; onClose: () => void; onSaved: () => void }) {
+/** Fields of the form: a little taller on a phone, and 16 px so that iOS does not zoom into them (the hour fields are wider there for it: "05:00 PM" on a 12-hour system must show whole). */
+const field = cn(inputClass, "max-md:h-11 max-md:text-[16px]");
+const select = cn(selectClass, "max-md:h-11 max-md:text-[16px]");
+const big = "max-md:h-11 max-md:text-[15px]";
+
+/**
+ * "Nouvel événement" and "Modifier": the form of an event. `video`: calls are plugged in, the event
+ * can be given a room. `writable` false: Lamio only reads Alfred, the form says so and saves nothing.
+ */
+export function EventDialog({ draft, calendars, alfredUrl, video = false, writable = true, onClose, onSaved }: { draft: Draft; calendars: CalendarInfo[]; alfredUrl: string; video?: boolean; writable?: boolean; onClose: () => void; onSaved: () => void }) {
   const event = draft.mode === "edit" ? draft.event : null;
-  const calendar = calendars.find((c) => c.id === (event?.calendarId ?? (draft.mode === "new" ? draft.calendarId : "")));
-  const editable = writable && !(event && calendar?.readOnly);
-  const [editing, setEditing] = useState(draft.mode === "new");
-  const [form, setForm] = useState(() => initial(draft));
+  const [form, setForm] = useState(() => initial(draft, alfredUrl));
   const [scope, setScope] = useState<"this" | "all">("this");
   const [busy, setBusy] = useState(false);
   /** Deleting asks a second click: nothing in Lamio can bring the event back. */
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const title = useRef<HTMLInputElement>(null);
+
+  // An event just drawn in the grid: its placeholder title is selected, typing replaces it.
+  const fresh = draft.mode === "edit" && !!draft.fresh;
+  useEffect(() => {
+    if (fresh) title.current?.select();
+  }, [fresh]);
 
   const recurring = !!event?.recurring;
   const onlyThis = recurring && scope === "this";
+  const choices = calendars.filter((c) => !c.readOnly);
+  const color = calendars.find((c) => c.id === form.calendarId)?.color;
 
-  const input = (): EventInput | string => {
-    const title = form.title.trim();
-    if (!title) return "Donne un titre à l'événement.";
-    if (form.allDay) {
-      if (form.endDay < form.startDay) return "La fin est avant le début.";
-      return { calendarId: form.calendarId, title, start: form.startDay, end: dayKey(addDays(parseDay(form.endDay), 1)), allDay: true, location: form.location, description: form.description, repeat: onlyThis ? "custom" : form.repeat };
-    }
-    const start = at(form.startDay, form.startTime);
-    const end = at(form.endDay, form.endTime);
-    if (end < start) return "La fin est avant le début.";
-    return { calendarId: form.calendarId, title, start: start.toISOString(), end: end.toISOString(), allDay: false, location: form.location, description: form.description, repeat: onlyThis ? "custom" : form.repeat };
-  };
+  const start = form.allDay ? day(form.startDay) : at(form.startDay, form.startTime);
+  const end = form.allDay ? day(form.endDay) : at(form.endDay, form.endTime);
+  const length = Math.round((end.getTime() - start.getTime()) / 60_000);
+  /** Why the dates cannot be saved, said next to them. */
+  const problem = Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) ? "Donne un début et une fin." : end < start ? "La fin est avant le début." : null;
+  const hasRoom = !!form.room || form.wantsRoom;
+  const roomProblem = form.wantsRoom && !form.room && !form.allDay && !problem && length <= 0 ? "Une visio a besoin d'une durée." : null;
 
   const save = async () => {
-    const value = input();
-    if (typeof value === "string") return void toast.error(value);
+    const name = form.title.trim();
+    if (!name) {
+      title.current?.focus();
+      return void toast.error("Donne un titre à l'événement.");
+    }
+    if (problem || roomProblem || !writable) return;
     setBusy(true);
     try {
+      // The room is only created now: a form that is cancelled leaves nothing behind in Alfred.
+      let room = form.room;
+      if (form.wantsRoom && !room && !form.allDay) {
+        room = (await api<{ url: string }>("/api/calendar/video", { method: "POST", json: { title: name, start: start.toISOString(), end: end.toISOString() } })).url;
+        // Kept if the save fails: trying again does not create a second room.
+        set("room", room);
+      }
+      const texts = joinRoom({ location: form.location, description: form.description, room }, event, alfredUrl);
+      const value: EventInput = { calendarId: form.calendarId, title: name, start: form.allDay ? form.startDay : start.toISOString(), end: form.allDay ? dayKey(addDays(end, 1)) : end.toISOString(), allDay: form.allDay, ...texts, repeat: onlyThis ? "custom" : form.repeat };
       if (event) {
         await api(`/api/calendar/events/${encodeURIComponent(event.id)}`, { method: "PUT", json: { event: value, scope: recurring ? scope : "all", occurrenceId: event.occurrenceId } });
-        toast.success("Événement modifié");
+        if (!fresh) toast.success("Événement modifié");
       } else {
         await api("/api/calendar/events", { method: "POST", json: value });
         toast.success("Événement créé", { description: value.title });
@@ -97,9 +121,7 @@ export function EventDialog({ draft, calendars, writable, alfredUrl, onClose, on
     if (!confirmDelete) return setConfirmDelete(true);
     setBusy(true);
     try {
-      const q = new URLSearchParams({ scope: recurring ? scope : "all", ...(event.occurrenceId && { occurrenceId: event.occurrenceId }) });
-      await api(`/api/calendar/events/${encodeURIComponent(event.id)}?${q}`, { method: "DELETE" });
-      toast.success(onlyThis ? "Occurrence supprimée" : "Événement supprimé", { description: event.title });
+      await removeEvent(event, scope);
       onSaved();
     } catch (err) {
       toast.error((err as Error).message);
@@ -107,104 +129,63 @@ export function EventDialog({ draft, calendars, writable, alfredUrl, onClose, on
     }
   };
 
-  // Details of an event, before editing it (or when it cannot be edited).
-  if (event && !editing) {
-    return (
-      <Modal title={event.title} onClose={onClose} className="!max-w-[480px]">
-        <div className="flex flex-col gap-2.5 text-[13.5px]">
-          <p className="flex items-center gap-2 text-ink-2">
-            <span className="size-2.5 shrink-0 rounded-full" style={{ background: calendar?.color }} />
-            {calendar?.name ?? "Calendrier"}
-            {calendar?.readOnly && <span className="text-[12px] text-ink-3">· lecture seule</span>}
-          </p>
-          <p className="first-letter:uppercase">
-            {new Date(event.allDay ? `${event.start}T12:00:00` : event.start).toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-            <span className="text-ink-2"> · {timeLabel(event)}</span>
-          </p>
-          {event.recurring && (
-            <p className="flex items-center gap-2 text-ink-2">
-              <Repeat className="size-3.5" />
-              {REPEATS.find((r) => r.id === event.repeat)?.label ?? "Répétition personnalisée"}
-            </p>
-          )}
-          {event.location && (
-            <p className="flex items-center gap-2 text-ink-2">
-              <MapPin className="size-3.5 shrink-0" />
-              {event.location}
-            </p>
-          )}
-          {event.description && <p className="max-h-[30vh] overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface-2 p-3 text-[13px] text-ink-2">{event.description}</p>}
-        </div>
-        <div className="mt-5 flex items-center gap-2">
-          {alfredUrl && (
-            <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-ink">
-              Alfred
-              <ArrowUpRight className="size-3.5" />
-            </a>
-          )}
-          <span className="flex-1" />
-          {editable && (
-            <Button variant="primary" onClick={() => setEditing(true)}>
-              Modifier
-            </Button>
-          )}
-        </div>
-      </Modal>
-    );
-  }
-
-  const writableCalendars = calendars.filter((c) => !c.readOnly);
-
   return (
-    <Modal title={event ? "Modifier l'événement" : "Nouvel événement"} onClose={onClose} className="!max-w-[520px]">
+    <Modal title={event && !fresh ? "Modifier l'événement" : "Nouvel événement"} onClose={onClose} className="!max-w-[520px]">
       <form
-        className="flex flex-col gap-3.5"
+        className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <input autoFocus className={cn(inputClass, "h-11 text-[16px] font-medium")} placeholder="Titre" value={form.title} maxLength={500} onChange={(e) => set("title", e.target.value)} aria-label="Titre" />
+        <input ref={title} autoFocus className={cn(inputClass, "h-12 text-[18px] font-medium tracking-[-0.01em]")} placeholder="Titre" value={form.title} maxLength={500} onChange={(e) => set("title", e.target.value)} aria-label="Titre" />
 
-        {recurring && (
-          <div role="radiogroup" aria-label="Portée" className="flex rounded-lg border border-line bg-surface-2 p-0.5 text-[12.5px] font-medium">
-            {(["this", "all"] as const).map((s) => (
-              <button key={s} type="button" role="radio" aria-checked={scope === s} onClick={() => setScope(s)} className={cn("h-7 flex-1 rounded-md", scope === s ? "bg-surface text-ink shadow-card" : "text-ink-3")}>
-                {s === "this" ? "Cette occurrence" : "Toute la série"}
-              </button>
-            ))}
-          </div>
-        )}
+        {recurring && <Segmented label="Portée de la modification" value={scope} onChange={setScope} options={[{ value: "this", label: "Cette occurrence" }, { value: "all", label: "Toute la série" }]} className="w-full [&>button]:flex-1 [&>button]:justify-center max-md:[&>button]:h-10 max-md:[&>button]:text-[15px]" />}
 
-        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+        <div className={cn("grid gap-3", !onlyThis && "sm:grid-cols-2")}>
           <Field label="Calendrier">
-            <select className={inputClass} value={form.calendarId} onChange={(e) => set("calendarId", e.target.value)} disabled={onlyThis}>
-              {writableCalendars.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <span className="relative block">
+              <span className="pointer-events-none absolute top-1/2 left-3 size-2.5 -translate-y-1/2 rounded-full" style={{ background: color ?? "var(--accent)" }} aria-hidden />
+              <select className={cn(select, "!pl-[30px]")} value={form.calendarId} onChange={(e) => set("calendarId", e.target.value)} disabled={onlyThis}>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </span>
           </Field>
-          <label className="flex h-10 cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={form.allDay} onChange={(e) => set("allDay", e.target.checked)} />
-            Toute la journée
-          </label>
+          {!onlyThis && (
+            <Field label="Répétition">
+              <select className={select} value={form.repeat} onChange={(e) => set("repeat", e.target.value as RepeatRule)}>
+                {REPEATS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+                {form.repeat === "custom" && <option value="custom">Personnalisée (gardée telle quelle)</option>}
+              </select>
+            </Field>
+          )}
         </div>
 
-        <div className="grid gap-3">
+        <div className="relative grid gap-3">
+          <div className="absolute top-[-5px] right-0 flex items-center gap-2 text-[12.5px] text-ink-2 max-md:top-[-7px] max-md:text-[14px]">
+            Toute la journée
+            <Switch checked={form.allDay} onChange={(v) => set("allDay", v)} label="Toute la journée" className="scale-[0.84] max-md:scale-100 max-md:before:absolute max-md:before:-inset-x-2 max-md:before:-inset-y-2.5" />
+          </div>
           <Field label="Début">
             <div className="flex gap-1.5">
               <input
                 type="date"
-                className={cn(inputClass, "min-w-0 px-2")}
+                className={cn(field, "min-w-0 px-2")}
                 value={form.startDay}
                 onChange={(e) => {
                   const v = e.target.value;
-                  if (!v) return;
+                  if (!parseDay(v)) return;
                   // Moving the start moves the end by as much.
-                  const shiftDays = Math.round((parseDay(v).getTime() - parseDay(form.startDay).getTime()) / 86_400_000);
-                  setForm((f) => ({ ...f, startDay: v, endDay: dayKey(addDays(parseDay(f.endDay), shiftDays)) }));
+                  const shiftDays = Math.round((day(v).getTime() - day(form.startDay).getTime()) / 86_400_000);
+                  setForm((f) => ({ ...f, startDay: v, endDay: dayKey(addDays(day(f.endDay), shiftDays)) }));
                 }}
                 required
               />
@@ -212,60 +193,108 @@ export function EventDialog({ draft, calendars, writable, alfredUrl, onClose, on
                 <input
                   type="time"
                   step={300}
-                  className={cn(inputClass, "!w-[104px] shrink-0 px-2")}
+                  className={cn(field, "!w-[124px] shrink-0 px-2 max-md:!w-[142px]")}
                   value={form.startTime}
+                  aria-label="Heure de début"
                   onChange={(e) => {
                     const v = e.target.value;
                     if (!v) return;
-                    const length = at(form.endDay, form.endTime).getTime() - at(form.startDay, form.startTime).getTime();
-                    const end = new Date(at(form.startDay, v).getTime() + Math.max(length, 0));
-                    setForm((f) => ({ ...f, startTime: v, endDay: dayKey(end), endTime: hm(end) }));
+                    const next = new Date(at(form.startDay, v).getTime() + Math.max(length, 0) * 60_000);
+                    setForm((f) => ({ ...f, startTime: v, endDay: dayKey(next), endTime: hm(next) }));
                   }}
                   required
                 />
               )}
             </div>
           </Field>
-          <Field label="Fin">
-            <div className="flex gap-1.5">
-              <input type="date" className={cn(inputClass, "min-w-0 px-2")} value={form.endDay} min={form.startDay} onChange={(e) => e.target.value && set("endDay", e.target.value)} required />
-              {!form.allDay && <input type="time" step={300} className={cn(inputClass, "!w-[104px] shrink-0 px-2")} value={form.endTime} onChange={(e) => e.target.value && set("endTime", e.target.value)} required />}
-            </div>
-          </Field>
+          <div className="flex flex-col gap-1.5">
+            <Field label="Fin">
+              <div className="flex gap-1.5">
+                <input type="date" className={cn(field, "min-w-0 px-2", problem && "!border-danger/60")} value={form.endDay} min={form.startDay} onChange={(e) => parseDay(e.target.value) && set("endDay", e.target.value)} aria-invalid={!!problem} aria-describedby={problem ? "event-end-problem" : undefined} required />
+                {!form.allDay && <input type="time" step={300} className={cn(field, "!w-[124px] shrink-0 px-2 max-md:!w-[142px]", problem && "!border-danger/60")} value={form.endTime} aria-label="Heure de fin" aria-invalid={!!problem} onChange={(e) => e.target.value && set("endTime", e.target.value)} required />}
+              </div>
+            </Field>
+            {problem && (
+              <p id="event-end-problem" role="alert" className="text-[12.5px] text-danger">
+                {problem}
+              </p>
+            )}
+            {!form.allDay && (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Durée">
+                {LENGTHS.map((l) => {
+                  const on = length === l.minutes;
+                  return (
+                    <button
+                      key={l.minutes}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        const next = new Date(start.getTime() + l.minutes * 60_000);
+                        setForm((f) => ({ ...f, endDay: dayKey(next), endTime: hm(next) }));
+                      }}
+                      className={cn("press tabular h-7 rounded-full px-2.5 text-[12px] font-medium max-md:h-9 max-md:px-3.5 max-md:text-[14px]", REACH, on ? "bg-accent-soft text-accent" : "bg-ink/[0.055] text-ink-2 hover:bg-ink/[0.09] hover:text-ink")}
+                    >
+                      {l.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
-        {!onlyThis && (
-          <Field label="Répétition">
-            <select className={inputClass} value={form.repeat} onChange={(e) => set("repeat", e.target.value as RepeatRule)}>
-              {REPEATS.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label}
-                </option>
-              ))}
-              {form.repeat === "custom" && <option value="custom">Personnalisée (gardée telle quelle)</option>}
-            </select>
-          </Field>
+        <Field label="Lieu">
+          <input className={field} value={form.location} maxLength={1000} onChange={(e) => set("location", e.target.value)} placeholder="Adresse, salle…" />
+        </Field>
+
+        {/* An event that has a room shows it even where calls are not plugged in: it can be seen, and taken out. */}
+        {(video || !!form.room) && !form.allDay && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-ink-2">Visio</span>
+            <div className={cn("flex min-h-10 items-center gap-2.5 rounded-lg border px-3 py-1 text-[13.5px] max-md:min-h-11 max-md:text-[15px]", hasRoom ? "border-accent/30 bg-accent-soft" : "border-line-strong bg-surface")}>
+              <Video className={cn("size-4 shrink-0", hasRoom ? "text-accent" : "text-ink-3")} />
+              {hasRoom ? (
+                <>
+                  <span className="min-w-0 flex-1 truncate font-medium">{video ? "Visio Lamio ajoutée" : "Visio ajoutée"}</span>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, room: null, wantsRoom: false }))} className={cn("max-md:h-9 max-md:text-[14px]", REACH)}>
+                    Retirer
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-ink-3">Une salle pour se voir en ligne</span>
+                  <Button type="button" size="sm" onClick={() => set("wantsRoom", true)} className={cn("max-md:h-9 max-md:text-[14px]", REACH)}>
+                    Ajouter une visio
+                  </Button>
+                </>
+              )}
+            </div>
+            {roomProblem && (
+              <p role="alert" className="text-[12.5px] text-danger">
+                {roomProblem}
+              </p>
+            )}
+          </div>
         )}
 
-        <Field label="Lieu">
-          <input className={inputClass} value={form.location} maxLength={1000} onChange={(e) => set("location", e.target.value)} placeholder="Adresse, salle, lien…" />
-        </Field>
         <Field label="Notes">
-          <textarea className={cn(inputClass, "h-auto min-h-[76px] py-2")} value={form.description} maxLength={20_000} onChange={(e) => set("description", e.target.value)} rows={3} />
+          <textarea className={cn(field, "h-auto min-h-[64px] py-2 max-md:h-auto")} value={form.description} maxLength={20_000} onChange={(e) => set("description", e.target.value)} rows={2} />
         </Field>
 
-        <div className="mt-1 flex items-center gap-2">
-          {event && (
-            <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy}>
+        {!writable && <p className="text-[12.5px] text-ink-3">Lamio lit Alfred sans pouvoir y écrire : rien ne peut être enregistré d&apos;ici.</p>}
+        {/* On a phone the form can be taller than its sheet: its buttons stay in sight at the bottom, the fields scroll under them. */}
+        <div className="mt-1 flex items-center gap-2 max-md:sticky max-md:bottom-[calc(env(safe-area-inset-bottom)+20px)] max-md:z-10 max-md:-mx-5 max-md:border-t max-md:border-line max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:after:absolute max-md:after:inset-x-0 max-md:after:top-full max-md:after:h-[calc(env(safe-area-inset-bottom)+21px)] max-md:after:bg-surface">
+          {event && writable && (
+            <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy} className={big}>
               <Trash2 className="size-3.5" />
               {confirmDelete ? "Confirmer" : onlyThis ? "Supprimer celle-ci" : "Supprimer"}
             </Button>
           )}
           <span className="flex-1" />
-          <Button type="button" variant="ghost" onClick={event ? () => setEditing(false) : onClose} disabled={busy}>
-            Annuler
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy} className={big}>
+            {fresh ? "Fermer" : "Annuler"}
           </Button>
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy || !writable || !!problem || !!roomProblem} className={big}>
             {busy ? "Enregistrement…" : event ? "Enregistrer" : "Créer"}
           </Button>
         </div>
