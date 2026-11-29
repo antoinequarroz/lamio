@@ -193,6 +193,13 @@ export function db() {
       created_at text not null,
       last_used_at text
     );
+    -- TickUp: the channel of each of its projects, where the "TickUp" account posts what happens in it.
+    -- Deleting the channel forgets the link: the project's next message opens a new one.
+    create table if not exists tickup_channels (
+      project_id text primary key,
+      conversation_id text not null references conversations (id) on delete cascade,
+      created_at text not null
+    );
   `);
   // Databases created by an earlier version get the columns added since.
   const addColumn = (table: string, column: string, definition: string) => {
@@ -617,9 +624,10 @@ export function getMessage(id: number): Message | null {
 /**
  * Posts a message and attaches the files its author uploaded just before.
  * With `parentId` it is a reply in that message's thread (which must be in the same conversation,
- * and not a reply itself). Null when there is nothing to post or the thread does not exist.
+ * and not a reply itself). `mentions: false`: its @names mention nobody. Null when there is nothing
+ * to post or the thread does not exist.
  */
-export function addMessage(input: { conversationId: string; userId: string; body: string; fileIds: string[]; parentId?: number; call?: CallInfo }): Message | null {
+export function addMessage(input: { conversationId: string; userId: string; body: string; fileIds: string[]; parentId?: number; call?: CallInfo; mentions?: boolean }): Message | null {
   return db().transaction(() => {
     if (input.parentId !== undefined) {
       const parent = db().prepare("select conversation_id, parent_id from messages where id = ?").get(input.parentId) as { conversation_id: string; parent_id: number | null } | undefined;
@@ -632,7 +640,7 @@ export function addMessage(input: { conversationId: string; userId: string; body
       .run(input.conversationId, input.userId, input.body, now(), input.parentId ?? null, input.call ? JSON.stringify(input.call) : null);
     const id = Number(lastInsertRowid);
     for (const fileId of input.fileIds) db().prepare("update files set message_id = ? where id = ? and user_id = ? and message_id is null").run(id, fileId, input.userId);
-    setMentions(id, input.conversationId, input.body);
+    if (input.mentions !== false) setMentions(id, input.conversationId, input.body);
     markRead(input.userId, input.conversationId, id);
     return getMessage(id)!;
   })();
@@ -764,3 +772,35 @@ export function webhookByToken(token: string): Webhook | null {
 
 /** Its address stops working. Its account stays, so the messages it posted keep their author. */
 export const deleteWebhook = (id: string) => db().prepare("delete from webhooks where id = ?").run(id).changes > 0;
+
+// ---- TickUp: a channel per project
+
+const TICKUP_BOT_EMAIL = "tickup@integration.invalid";
+
+/** The account TickUp posts with (a bot, like a webhook's), created the first time. */
+export function tickupBot(): { id: string; created: boolean } {
+  const found = db().prepare("select id from users where email = ? and bot = 1").get(TICKUP_BOT_EMAIL) as { id: string } | undefined;
+  if (found) return { id: found.id, created: false };
+  const id = newId();
+  db().prepare("insert into users (id, email, name, role, salt, password_hash, created_at, bot) values (?, ?, 'TickUp', 'member', ?, '', ?, 1)").run(id, TICKUP_BOT_EMAIL, crypto.randomBytes(16).toString("hex"), now());
+  return { id, created: true };
+}
+
+/** The channel of this TickUp project, if it has one. */
+export const tickupChannel = (projectId: string) => (db().prepare("select conversation_id from tickup_channels where project_id = ?").get(projectId) as { conversation_id: string } | undefined)?.conversation_id ?? null;
+
+/**
+ * Opens the public channel of a TickUp project, under the first free name among `names`, created by
+ * the TickUp account (so only admins manage it). Null if every name is taken.
+ */
+export function addTickupChannel(input: { projectId: string; names: string[]; topic: string; botId: string }): { id: string; name: string } | null {
+  return db().transaction(() => {
+    for (const name of input.names) {
+      const id = createChannel({ name, topic: input.topic, createdBy: input.botId });
+      if (!id) continue;
+      db().prepare("insert into tickup_channels (project_id, conversation_id, created_at) values (?, ?, ?) on conflict (project_id) do update set conversation_id = excluded.conversation_id").run(input.projectId, id, now());
+      return { id, name };
+    }
+    return null;
+  })();
+}
