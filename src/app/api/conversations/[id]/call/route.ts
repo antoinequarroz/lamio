@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { AlfredError, callsConfigured, createCallRoom } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
+import { missedCallAlert, stillRings } from "@/server/calls";
 import { accessTo, addMessage, audienceOf, callTitle, RING_MS, ringAudience } from "@/server/db";
 import { publish } from "@/server/events";
 import { body, fail, unauthorized } from "@/server/http";
@@ -36,6 +37,9 @@ export async function POST(req: Request, { params }: Params) {
         urgent: true,
         expiresAt: Date.now() + RING_MS,
       });
+      // Nobody answered in time: on the iPhones it still rang for, "t'appelle" becomes "Appel manqué".
+      // (When the caller hangs up first, the cancel route has said so already, and nothing rings any more.)
+      setTimeout(() => void pushAlert(ring.filter((userId) => stillRings(room.slug, userId)), missedCallAlert(room.slug, id, me.name)), RING_MS).unref();
     }
     // `rings`: who hears it ring, so the caller's screen says "Sonnerie" and not just "en attente".
     return NextResponse.json({ ...message, rings: ring });

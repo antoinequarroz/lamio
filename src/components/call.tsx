@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Phone, PhoneCall, PhoneMissed, Video } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/lib/store";
 import type { CallInfo, CallStatus } from "@/lib/types";
 import { api, cn } from "@/lib/utils";
@@ -45,7 +45,7 @@ const LIVE_FOR_MS = 12 * 3_600_000;
 
 /** The card of a call in a conversation: audio or video, whether it is on, "Rejoindre" or "Rappeler". */
 export function CallCard({ call, createdAt, conversationId, mine }: { call: CallInfo; createdAt: string; conversationId: string; mine?: boolean }) {
-  const { joinCall, startCall, call: open, calls } = useApp();
+  const { joinCall, startCall, call: open, calls, listen } = useApp();
   const recent = Date.now() - Date.parse(createdAt) < LIVE_FOR_MS;
   const [status, setStatus] = useState<CallStatus | null>(recent ? null : { status: "ended", live: null });
   const [busy, setBusy] = useState(false);
@@ -72,6 +72,27 @@ export function CallCard({ call, createdAt, conversationId, mine }: { call: Call
       clearInterval(timer);
     };
   }, [call.slug, recent, on, here]);
+
+  // I have just left this call: the room takes a moment to notice, so its card looks again shortly
+  // after (else it would count me in until the next round).
+  const wasHere = useRef(here);
+  useEffect(() => {
+    const left = wasHere.current && !here;
+    wasHere.current = here;
+    if (!left) return;
+    const read = () => api<CallStatus>(`/api/calls/${encodeURIComponent(call.slug)}`).then(setStatus, () => undefined);
+    const timers = [setTimeout(read, 1500), setTimeout(read, 5000)];
+    return () => timers.forEach(clearTimeout);
+  }, [here, call.slug]);
+
+  // The caller hung up while it rang: over at once, without waiting for the next look at the room.
+  useEffect(
+    () =>
+      listen((event) => {
+        if (event.type === "call" && event.slug === call.slug && event.action === "cancelled") setStatus({ status: "ended", live: 0 });
+      }),
+    [listen, call.slug],
+  );
 
   const label = here ? "Tu es dans l'appel" : !on ? (mine ? "Terminé" : "Appel terminé") : status?.live ? `En cours · ${status.live} ${status.live > 1 ? "personnes" : "personne"}` : young ? "Sonnerie…" : "Appel ouvert";
   const Icon = !on ? (mine ? Phone : PhoneMissed) : video ? Video : PhoneCall;

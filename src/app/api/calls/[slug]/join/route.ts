@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { AlfredError, callEntry, validSlug } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
-import { mayJoinCall } from "@/server/db";
+import { answerCall, callCancelled, settleCall } from "@/server/calls";
+import { callStartedBy, mayJoinCall } from "@/server/db";
 import { publish } from "@/server/events";
 import { fail, unauthorized } from "@/server/http";
 
@@ -15,8 +16,13 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   if (!me) return unauthorized();
   const { slug } = await params;
   if (!validSlug(slug) || !mayJoinCall(slug, me.id)) return fail("Appel introuvable", 404);
+  // The person who called hung up a moment ago: nobody is waiting in that room.
+  if (callCancelled(slug)) return fail("L'appel est terminé.", 410);
   try {
     const entry = await callEntry(slug, me.name);
+    // The person who started the call enters it this way too, and that is not an answer.
+    if (callStartedBy(slug, me.id)) settleCall(slug, me.id);
+    else answerCall(slug, me.id);
     publish({ type: "call", slug, action: "answered", userId: me.id }, [me.id]);
     return NextResponse.json(entry);
   } catch (err) {

@@ -62,13 +62,15 @@ export function startTone(tone: Tone): () => void {
   };
   round();
   const timer = setInterval(round, every * 1000);
-  // A phone in a pocket: it buzzes too, where the browser can.
-  const buzz = tone === "incoming" && typeof navigator !== "undefined" && "vibrate" in navigator ? setInterval(() => navigator.vibrate?.([350, 150, 350]), every * 1000) : null;
+  // A phone in a pocket: it buzzes too, where the browser can (only after a first touch of the page:
+  // before that the browser refuses, and says so in the console at each try).
+  const touched = () => (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive !== false;
+  const buzz = tone === "incoming" && typeof navigator !== "undefined" && "vibrate" in navigator ? setInterval(() => touched() && navigator.vibrate?.([350, 150, 350]), every * 1000) : null;
   return () => {
     clearInterval(timer);
     if (buzz) {
       clearInterval(buzz);
-      navigator.vibrate?.(0);
+      if (touched()) navigator.vibrate?.(0);
     }
     try {
       out.gain.setTargetAtTime(0, ctx.currentTime, 0.03);

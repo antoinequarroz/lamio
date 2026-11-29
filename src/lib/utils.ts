@@ -44,6 +44,12 @@ export function initials(name: string) {
   return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
+/** "de Léa", "d'Antoine", "d'Yves", "de Yann": the French elision before a name. */
+export function ofName(name: string) {
+  const n = name.trim();
+  return /^(?:[aeiouàâäéèêëîïôöùûüh]|y(?![aeiouàâäéèêëîïôöùûü]))/i.test(n) ? `d'${n}` : `de ${n}`;
+}
+
 /** A channel name the way it is stored: lowercase, no accents, dashes. */
 export function slugify(name: string) {
   return name

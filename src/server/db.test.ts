@@ -440,4 +440,50 @@ describe("appels", () => {
     expect(store.addMessage({ conversationId: general.id, userId: cleo.id, body: "", fileIds: [] })).toBeNull();
     expect(store.callTitle(general.id, ana.id)).toBe("#general");
   });
+
+  it("sonne dans une conversation directe ou un petit canal privé, jamais dans un canal public", () => {
+    const { ana, bob, cleo, general } = team();
+    const dm = store.openDm(ana.id, bob.id).id;
+    const secret = store.createChannel({ name: "secret", private: true, createdBy: ana.id })!;
+    expect(store.ringAudience(dm, ana.id)).toEqual([bob.id]);
+    expect(store.ringAudience(dm, bob.id)).toEqual([ana.id]);
+    expect(store.ringAudience(general.id, ana.id)).toEqual([]);
+    // Seule dans son canal privé : personne à faire sonner. À deux, il sonne chez l'autre.
+    expect(store.ringAudience(secret, ana.id)).toEqual([]);
+    store.addMember(secret, bob.id);
+    expect(store.ringAudience(secret, ana.id)).toEqual([bob.id]);
+    expect(store.ringAudience("inconnue", ana.id)).toEqual([]);
+    expect(store.callTitle(dm, ana.id)).toBe("Ana · Bob");
+    expect(cleo.id).not.toBe(bob.id);
+  });
+
+  it("un appel sonne pour celui qu'on appelle pendant RING_MS, et seul le dernier d'une conversation sonne", () => {
+    const { ana, bob, cleo, general } = team();
+    const dm = store.openDm(ana.id, bob.id).id;
+    const first = store.addMessage({ conversationId: dm, userId: ana.id, body: "", fileIds: [], call: { slug: "aaaa-aaaa-2222", title: "Ana · Bob", video: false } })!;
+    const now = Date.parse(first.createdAt);
+    expect(store.ringingCalls(bob.id, now + 1000)).toEqual([{ call: { slug: "aaaa-aaaa-2222", title: "Ana · Bob", video: false }, conversationId: dm, messageId: first.id, fromId: ana.id, at: first.createdAt }]);
+    // Pas pour celle qui appelle, ni pour quelqu'un d'autre.
+    expect(store.ringingCalls(ana.id, now + 1000)).toEqual([]);
+    expect(store.ringingCalls(cleo.id, now + 1000)).toEqual([]);
+    // Un appel dans un canal public ne sonne pour personne.
+    store.addMessage({ conversationId: general.id, userId: ana.id, body: "", fileIds: [], call: { slug: "bbbb-bbbb-2222", title: "#general" } });
+    expect(store.ringingCalls(bob.id, now + 1000).map((r) => r.call.slug)).toEqual(["aaaa-aaaa-2222"]);
+    // Elle raccroche et rappelle : seul le second appel sonne.
+    const second = store.addMessage({ conversationId: dm, userId: ana.id, body: "", fileIds: [], call: { slug: "cccc-cccc-2222", title: "Ana · Bob" } })!;
+    expect(store.ringingCalls(bob.id, Date.parse(second.createdAt) + 1000).map((r) => r.call.slug)).toEqual(["cccc-cccc-2222"]);
+    // Passé le temps de la sonnerie, plus rien ne sonne.
+    expect(store.ringingCalls(bob.id, Date.parse(second.createdAt) + store.RING_MS + 1000)).toEqual([]);
+  });
+
+  it("seul celui qui a lancé l'appel peut l'annuler, et tant qu'il peut encore sonner", () => {
+    const { ana, bob } = team();
+    const dm = store.openDm(ana.id, bob.id).id;
+    const m = store.addMessage({ conversationId: dm, userId: ana.id, body: "", fileIds: [], call: { slug: "dddd-dddd-2222", title: "Ana · Bob" } })!;
+    const now = Date.parse(m.createdAt);
+    expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + 5000)).toBe(dm);
+    expect(store.callStartedBy("dddd-dddd-2222", bob.id, now + 5000)).toBeNull();
+    expect(store.callStartedBy("zzzz-zzzz-2222", ana.id, now + 5000)).toBeNull();
+    expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + store.RING_MS + 5000)).toBeNull();
+  });
 });

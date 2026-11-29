@@ -264,6 +264,8 @@ export async function callEntry(slug: string, name: string, fetcher: Fetcher = f
     throw new AlfredError("Alfred ne répond pas pour l'instant", 502);
   }
   const data = (await res.json().catch(() => null)) as { url?: unknown; token?: unknown; quality?: unknown; error?: unknown; waiting?: unknown } | null;
+  // Alfred counts the entries by address, and every entry of Lamio comes from Lamio's server: said in Lamio's own words.
+  if (res.status === 429) throw new AlfredError("Trop d'entrées dans des appels en peu de temps. Réessaie dans quelques minutes.", 429);
   if (!res.ok) throw new AlfredError(typeof data?.error === "string" ? data.error : `Alfred a répondu ${res.status}`, ENTRY_REFUSALS.includes(res.status) ? res.status : 502);
   if (!data || typeof data.url !== "string" || !/^wss?:\/\/[^\s/]+/.test(data.url) || typeof data.token !== "string" || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(data.token)) throw new AlfredError("Réponse d'Alfred illisible", 502);
   return { url: data.url.replace(/\/+$/, ""), token: data.token, quality: data.quality === "eco" ? "eco" : "standard", page };

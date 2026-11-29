@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { listModules } from "@/modules/registry";
-import { initials, slugify } from "./utils";
+import { initials, ofName, slugify } from "./utils";
 
 describe("slugify", () => {
   it("donne un nom de canal propre", () => {
@@ -8,6 +8,23 @@ describe("slugify", () => {
     expect(slugify("Projets & Idées 2027")).toBe("projets-idees-2027");
     expect(slugify("!!!")).toBe("");
     expect(slugify("x".repeat(80))).toHaveLength(40);
+  });
+});
+
+describe("ofName", () => {
+  it("élide devant une voyelle ou un h, pas devant une consonne", () => {
+    expect(ofName("Antoine Quarroz")).toBe("d'Antoine Quarroz");
+    expect(ofName("Élodie")).toBe("d'Élodie");
+    expect(ofName("Hugo")).toBe("d'Hugo");
+    expect(ofName("Léa Fournier")).toBe("de Léa Fournier");
+    expect(ofName(" Marc ")).toBe("de Marc");
+  });
+
+  it("Yves s'élide, Yann non", () => {
+    expect(ofName("Yves")).toBe("d'Yves");
+    expect(ofName("Yvonne")).toBe("d'Yvonne");
+    expect(ofName("Yann")).toBe("de Yann");
+    expect(ofName("Youssef")).toBe("de Youssef");
   });
 });
 

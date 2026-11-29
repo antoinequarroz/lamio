@@ -624,10 +624,21 @@ export function ringAudience(conversationId: string, callerId: string): string[]
 export function ringingCalls(userId: string, nowMs = Date.now()): RingingCall[] {
   const since = new Date(nowMs - RING_MS).toISOString();
   const rows = db().prepare("select id, conversation_id, user_id, created_at, call from messages where call is not null and created_at > ? and user_id != ? order by id desc limit 20").all(since, userId) as { id: number; conversation_id: string; user_id: string; created_at: string; call: string }[];
+  // Called twice in a row from the same place: only the last call rings.
+  const seen = new Set<string>();
   return rows.flatMap((r) => {
+    if (seen.has(r.conversation_id)) return [];
+    seen.add(r.conversation_id);
     const call = callOf(r.call);
     return call && ringAudience(r.conversation_id, r.user_id).includes(userId) ? [{ call, conversationId: r.conversation_id, messageId: r.id, fromId: r.user_id, at: r.created_at }] : [];
   });
+}
+
+/** Where this person started this call, while it can still ring (so they may call it off). */
+export function callStartedBy(slug: string, userId: string, nowMs = Date.now()): string | null {
+  const since = new Date(nowMs - RING_MS).toISOString();
+  const row = db().prepare("select conversation_id from messages where call is not null and json_extract(call, '$.slug') = ? and user_id = ? and created_at > ? order by id limit 1").get(slug, userId, since) as { conversation_id: string } | undefined;
+  return row?.conversation_id ?? null;
 }
 
 /** The conversations where this call was started (one, in practice), to tell their people about it. */

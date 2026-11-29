@@ -7,25 +7,14 @@ import { askAttention, bringToFront, stopAttention } from "@/lib/native";
 import { deviceNotify } from "@/lib/notifications";
 import { useApp } from "@/lib/store";
 import type { CallStatus, RingingCall } from "@/lib/types";
-import { api, cn, initials } from "@/lib/utils";
+import { api, cn, ofName } from "@/lib/utils";
+import { Face } from "./face";
 import { startTone, unlockSound } from "./ring";
 
 /** How long a call rings (the server's RING_MS), and when to start asking whether the caller is still there. */
 const RING_MS = 45_000;
 const GRACE_MS = 8_000;
 const STATUS_MS = 4_000;
-
-const TINTS = [265, 20, 150, 200, 330, 85, 235, 45];
-function Face({ id, name, className }: { id: string; name: string; className?: string }) {
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const hue = TINTS[h % TINTS.length];
-  return (
-    <span aria-hidden className={cn("relative flex shrink-0 select-none items-center justify-center rounded-full font-semibold tracking-wide", className)} style={{ background: `oklch(0.42 0.1 ${hue})`, color: `oklch(0.92 0.06 ${hue})` }}>
-      {initials(name)}
-    </span>
-  );
-}
 
 /**
  * Incoming calls. A call started in a direct conversation or a small private channel rings here like
@@ -41,8 +30,8 @@ export function CallRinger() {
   const [ringing, setRinging] = useState<RingingCall[]>([]);
   /** Calls I answered, declined or let ring out on this device: never shown again. */
   const done = useRef(new Set<string>());
-  const latest = useRef({ conversations, titleOf, userById, open });
-  latest.current = { conversations, titleOf, userById, open };
+  const latest = useRef({ conversations, titleOf, userById, open, ringing });
+  latest.current = { conversations, titleOf, userById, open, ringing };
 
   const drop = useCallback((slug: string) => {
     done.current.add(slug);
@@ -98,12 +87,34 @@ export function CallRinger() {
     },
     [drop],
   );
+  /** It stopped ringing before I answered: it stays as a missed call, one touch away from calling back. */
+  const missed = useCallback(
+    (r: RingingCall) => {
+      drop(r.call.slug);
+      const title = `Appel manqué ${ofName(latest.current.userById(r.fromId)?.name ?? "quelqu'un")}`;
+      const back = () => void startCall(r.conversationId, r.call.video !== false);
+      toast(title, { id: `missed:${r.call.slug}`, duration: 12_000, action: { label: "Rappeler", onClick: back } });
+      // Lamio behind other windows: the notification that said "t'appelle" now says what happened.
+      if (document.hidden) deviceNotify(title, "Ouvre Lamio pour rappeler.", `call${r.call.slug}`, bringToFront);
+    },
+    [drop, startCall],
+  );
 
   useEffect(
     () =>
       listen((event) => {
-        // Answered or declined on another of my devices: this one stops ringing.
-        if (event.type === "call" && event.userId === me.id) return drop(event.slug);
+        if (event.type === "call") {
+          // The caller hung up before I answered: it stops ringing at once.
+          if (event.action === "cancelled" && event.userId !== me.id) {
+            const r = latest.current.ringing.find((x) => x.call.slug === event.slug);
+            if (r) missed(r);
+            // Not on screen yet (its message is on its way): it will not ring when it arrives.
+            else done.current.add(event.slug);
+          }
+          // Answered or declined on another of my devices: this one stops ringing.
+          else if (event.userId === me.id) drop(event.slug);
+          return;
+        }
         if (event.type === "resync") return void check();
         if (event.type !== "message" || !event.message.call || event.message.userId === me.id) return;
         const m = event.message;
@@ -131,17 +142,12 @@ export function CallRinger() {
           else toast(`${author} lance un ${kind.toLowerCase()}`, { id: `call:${info.slug}`, description: where, duration: 30_000, action: { label: "Rejoindre", onClick: join } });
         });
       }),
-    [listen, me.id, check, drop, accept, joinCall],
+    [listen, me.id, check, drop, missed, accept, joinCall],
   );
 
   // A call stops ringing by itself: the caller hung up, or nobody answered in time.
   useEffect(() => {
     if (!ringing.length) return;
-    const missed = (r: RingingCall) => {
-      drop(r.call.slug);
-      const author = latest.current.userById(r.fromId)?.name ?? "Quelqu'un";
-      toast(`Appel manqué de ${author}`, { duration: 12_000, action: { label: "Rappeler", onClick: () => void startCall(r.conversationId, r.call.video !== false) } });
-    };
     const timer = setInterval(() => {
       for (const r of ringing) {
         const age = Date.now() - Date.parse(r.at);
@@ -155,7 +161,7 @@ export function CallRinger() {
       }
     }, STATUS_MS);
     return () => clearInterval(timer);
-  }, [ringing, drop, startCall]);
+  }, [ringing, missed]);
 
   // The ringtone, as long as something rings and I am not already talking to someone.
   const sounding = ringing.length > 0 && !open;
@@ -183,6 +189,7 @@ export function CallRinger() {
             key={r.call.slug}
             role="alertdialog"
             aria-label={`${name} t'appelle`}
+            data-call={open ? undefined : "ringing"}
             // A phone shows the call on the whole screen (unless I am in a call already); a computer, as a card in the corner.
             className={cn(
               "call-dark call-in flex border border-line-strong bg-bg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65)] max-md:fixed max-md:z-[60]",
@@ -192,11 +199,11 @@ export function CallRinger() {
                 : "max-md:inset-0 max-md:flex-col max-md:items-center max-md:border-0 max-md:bg-[radial-gradient(90%_60%_at_50%_30%,#2a2147,#0f0f0e_70%)] max-md:px-8 max-md:pt-[calc(env(safe-area-inset-top)+72px)] max-md:pb-[calc(env(safe-area-inset-bottom)+44px)]",
             )}
           >
-            <span className={cn("relative shrink-0", !open && "max-md:mb-7")}>
+            <span className={cn("relative shrink-0", open ? "[--ripple:1.4]" : "max-md:mb-7 md:[--ripple:1.4]")}>
               <span className="call-ripple" />
               <span className="call-ripple" />
               <span className="call-ripple" />
-              <Face id={from?.id ?? r.fromId} name={name} className={cn("size-12 text-[16px]", !open && "max-md:size-[124px] max-md:text-[42px]")} />
+              <Face id={from?.id ?? r.fromId} name={name} solid className={cn("size-12 text-[16px]", !open && "max-md:size-[124px] max-md:text-[42px]")} />
             </span>
             <div className={cn("min-w-0 flex-1", !open && "max-md:flex-none max-md:text-center")}>
               <p className={cn("truncate text-[15px] font-semibold", !open && "max-md:font-display max-md:text-[36px] max-md:leading-tight max-md:font-normal")}>{name}</p>

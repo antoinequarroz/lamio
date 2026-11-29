@@ -19,14 +19,15 @@
   color-scheme: dark;
 }
 
-/* Someone who is being called: rings leave their picture, one after the other. */
+/* Someone who is being called: rings leave their picture, one after the other.
+   `--ripple`: how far they go (less in a card, where they must stay inside). */
 @keyframes call-ripple {
   from {
     transform: scale(1);
     opacity: 0.5;
   }
   to {
-    transform: scale(2.1);
+    transform: scale(var(--ripple, 2.1));
     opacity: 0;
   }
 }
@@ -136,6 +137,17 @@
 /* My own picture is a mirror (only the front camera): what people expect to see of themselves. */
 .call-mirror {
   transform: scaleX(-1);
+}
+
+/* A toast must never sit on the buttons of a call. On a phone toasts come from the bottom, where the
+   call's bar is, and where "Refuser" and "Accepter" are while a call rings: they move above them. */
+@media (max-width: 767px) {
+  body:has([data-call="large"]) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(env(safe-area-inset-bottom) + 96px) !important;
+  }
+  body:has([data-call="ringing"]) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(env(safe-area-inset-bottom) + 210px) !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

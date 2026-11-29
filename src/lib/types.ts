@@ -208,8 +208,8 @@ export type ServerEvent =
   | { type: "message-updated"; message: Message }
   | { type: "message-deleted"; conversationId: string; id: number; parentId: number | null }
   | { type: "refresh" }
-  /** Something happened to a call that rings: someone declined it, or I answered it on another device. */
-  | { type: "call"; slug: string; action: "declined" | "answered"; userId: string }
+  /** Something happened to a call that rings: someone declined it, I answered it on another device, or the caller hung up before anyone answered. */
+  | { type: "call"; slug: string; action: "declined" | "answered" | "cancelled"; userId: string }
   /** An event of the calendar is about to start. */
   | { type: "reminder"; reminder: EventReminder }
   /** My mailbox changed (new mails, flags, folders) or its connection status did. */

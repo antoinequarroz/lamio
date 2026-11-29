@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { validSlug } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
+import { settleCall } from "@/server/calls";
 import { callConversations, mayJoinCall, ringAudience } from "@/server/db";
 import { publish } from "@/server/events";
 import { fail, unauthorized } from "@/server/http";
@@ -11,6 +12,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   if (!me) return unauthorized();
   const { slug } = await params;
   if (!validSlug(slug) || !mayJoinCall(slug, me.id)) return fail("Appel introuvable", 404);
+  settleCall(slug, me.id);
   // Only where calls ring (direct, small private channel): the people who heard it, and the caller.
   const audience = new Set([me.id]);
   for (const id of callConversations(slug)) for (const userId of ringAudience(id, "")) audience.add(userId);

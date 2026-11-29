@@ -23,6 +23,8 @@ export type PushAlert = {
   urgent?: boolean;
   /** Not delivered after this instant (ms): a call that stopped ringing is not announced late. */
   expiresAt?: number;
+  /** No sound: it only takes the place of an earlier notification (a call that stopped ringing becomes "Appel manqué"). */
+  quiet?: boolean;
 };
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -34,7 +36,7 @@ export function alertMessages(tokens: string[], alert: PushAlert, badge: number)
   const aps = {
     alert: { title: clip(alert.title, 120), ...(alert.subtitle && { subtitle: clip(alert.subtitle, 120) }), body: clip(alert.body, 180) },
     badge,
-    sound: "default",
+    ...(!alert.quiet && { sound: "default" }),
     "thread-id": alert.thread,
     ...(alert.urgent && { "interruption-level": "time-sensitive" }),
   };

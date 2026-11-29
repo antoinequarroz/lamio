@@ -1,11 +1,13 @@
 "use client";
 
-import { ConnectionState, DisconnectReason, facingModeFromLocalTrack, Room, RoomEvent, supportsAudioOutputSelection, Track, VideoPresets, type LocalVideoTrack, type Participant } from "livekit-client";
+import { DisconnectReason, facingModeFromLocalTrack, Room, RoomEvent, supportsAudioOutputSelection, Track, VideoPresets, type LocalVideoTrack, type Participant } from "livekit-client";
 import { Check, ChevronUp, Maximize2, Mic, MicOff, Minimize2, MonitorUp, PhoneOff, SwitchCamera, Users, Video, VideoOff, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useApp, type OpenCall } from "@/lib/store";
-import { cn, initials } from "@/lib/utils";
+import { cn, ofName } from "@/lib/utils";
+import { Face } from "./face";
 import { cue, startTone } from "./ring";
 
 /** How long my call rings before it reads "Pas de réponse" (the server's RING_MS). */
@@ -34,13 +36,30 @@ const clock = (ms: number) => {
 /** A video of a track, kept attached to it. Sound never comes from here (see Sound). */
 function Picture({ track, mirror, fit = "cover", className }: { track: Track; mirror?: boolean; fit?: "cover" | "contain"; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
+  // Shown once it has a picture: a camera takes a moment to start, and a black box meanwhile looks broken.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     track.attach(el);
-    return () => void track.detach(el);
+    // Not every browser says when the first picture of a live stream is there: shown anyway after a moment.
+    const timer = window.setTimeout(() => setReady(true), 1200);
+    return () => {
+      window.clearTimeout(timer);
+      track.detach(el);
+    };
   }, [track]);
-  return <video ref={ref} autoPlay playsInline muted className={cn("size-full bg-black", fit === "cover" ? "object-cover" : "object-contain", mirror && "call-mirror", className)} />;
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      onLoadedData={() => setReady(true)}
+      onPlaying={() => setReady(true)}
+      className={cn("size-full bg-black transition-opacity duration-300", ready ? "opacity-100" : "opacity-0", fit === "cover" ? "object-cover" : "object-contain", mirror && "call-mirror", className)}
+    />
+  );
 }
 
 /** The voice of someone else (or the sound of a shared screen). */
@@ -55,19 +74,6 @@ function Sound({ track }: { track: Track }) {
   return <audio ref={ref} autoPlay />;
 }
 
-// The same quiet tints as the avatars of the app (ui.tsx), larger and on a dark screen.
-const TINTS = [265, 20, 150, 200, 330, 85, 235, 45];
-function Face({ id, name, className }: { id: string; name: string; className?: string }) {
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const hue = TINTS[h % TINTS.length];
-  return (
-    <span aria-hidden className={cn("flex shrink-0 select-none items-center justify-center rounded-full font-semibold tracking-wide", className)} style={{ background: `oklch(0.62 0.13 ${hue} / 0.28)`, color: `oklch(0.86 0.09 ${hue})` }}>
-      {initials(name)}
-    </span>
-  );
-}
-
 const cameraOf = (p: Participant) => {
   const pub = p.getTrackPublication(Track.Source.Camera);
   return pub?.track && !pub.isMuted ? pub.track : undefined;
@@ -79,20 +85,36 @@ const screenOf = (p: Participant) => {
 
 type Person = { p: Participant; id: string; name: string; me: boolean };
 
-/** One person of the call: their camera, or their initials when it is off. */
-function Tile({ person, mirror, className, compact, label = true }: { person: Person; mirror?: boolean; className?: string; compact?: boolean; label?: boolean }) {
+/**
+ * One person of the call: their camera, or their initials when it is off.
+ * `hero`: the only other person of the call, on the whole stage (their name under their initials).
+ * `flat`: no rounded corners of its own (it fills a frame that has them).
+ */
+function Tile({ person, mirror, className, compact, label = true, flat, hero }: { person: Person; mirror?: boolean; className?: string; compact?: boolean; label?: boolean; flat?: boolean; hero?: boolean }) {
   const track = cameraOf(person.p);
   const muted = !person.p.isMicrophoneEnabled;
+  const speaking = person.p.isSpeaking && !muted;
   return (
-    <div className={cn("relative overflow-hidden rounded-2xl bg-surface transition-shadow duration-200", person.p.isSpeaking && !muted && "call-speaking", className)}>
+    <div className={cn("relative overflow-hidden bg-surface transition-shadow duration-200", !flat && "rounded-2xl", speaking && !hero && "call-speaking", className)}>
       {track ? (
         <Picture track={track} mirror={mirror} />
       ) : (
-        <div className="flex size-full items-center justify-center bg-[radial-gradient(60%_60%_at_50%_40%,var(--surface-2),var(--surface))]">
-          <Face id={person.id} name={person.name} className={compact ? "size-11 text-[15px]" : "size-24 text-[30px] max-md:size-20 max-md:text-[26px]"} />
+        <div className="flex size-full flex-col items-center justify-center gap-5 bg-[radial-gradient(60%_60%_at_50%_40%,var(--surface-2),var(--surface))]">
+          <Face id={person.id} name={person.name} solid={hero} className={cn("transition-shadow duration-200", compact ? "size-11 text-[15px]" : hero ? "size-32 text-[40px] max-md:size-28 max-md:text-[36px]" : "size-24 text-[30px] max-md:size-20 max-md:text-[26px]", hero && speaking && "call-speaking")} />
+          {hero && (
+            <div className="px-6 text-center">
+              <p className="font-display text-[30px] leading-tight">{person.name}</p>
+              {muted && (
+                <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[13.5px] text-ink-2">
+                  <MicOff className="size-3.5 text-[#ff8a80]" />
+                  Micro coupé
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {label && (
+      {label && !(hero && !track) && (
         <span className={cn("absolute bottom-2 left-2 flex max-w-[calc(100%-16px)] items-center gap-1.5 rounded-full bg-black/55 py-1 pr-2.5 pl-2 text-[12px] font-medium text-white", compact && "bottom-1.5 left-1.5 py-0.5 pr-2 pl-1.5 text-[11px]")}>
           {muted ? <MicOff className="size-3 shrink-0 text-[#ff8a80]" /> : <Mic className="size-3 shrink-0 opacity-80" />}
           <span className="truncate">{person.me ? "Toi" : person.name}</span>
@@ -193,6 +215,84 @@ function DeviceMenu({ room, onClose }: { room: Room; onClose: () => void }) {
   );
 }
 
+type Corner = "tl" | "tr" | "bl" | "br";
+const CORNER_KEY = "lamio.call.corner";
+// Clear of the page's header at the top; at the bottom, of the field where one writes (the reduced
+// call is there to keep writing while talking) and of the phone's tab bar.
+const CORNERS: Record<Corner, string> = {
+  tl: "top-[98px] left-5 max-md:top-[calc(env(safe-area-inset-top)+58px)] max-md:left-3",
+  tr: "top-[98px] right-5 max-md:top-[calc(env(safe-area-inset-top)+58px)] max-md:right-3",
+  bl: "bottom-[116px] left-5 max-md:bottom-[calc(env(safe-area-inset-bottom)+92px)] max-md:left-3",
+  br: "bottom-[116px] right-5 max-md:bottom-[calc(env(safe-area-inset-bottom)+92px)] max-md:right-3",
+};
+
+/**
+ * The reduced call sits in a corner of the window and is dragged to another one, like the
+ * picture-in-picture of a phone: wherever it is dropped, it glides to the nearest corner, and it
+ * comes back there the next time.
+ */
+function useCorner() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [corner, setCorner] = useState<Corner>("tr");
+  /** A drag has just ended: the click that comes with it must not enlarge the call. */
+  const dragged = useRef(false);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(CORNER_KEY);
+      if (stored && stored in CORNERS) setCorner(stored as Corner);
+    } catch {}
+  }, []);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const el = ref.current;
+    if (!el || e.button !== 0) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let moved = false;
+    dragged.current = false;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      const dy = ev.clientY - y0;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 8) return;
+      moved = true;
+      dragged.current = true;
+      el.style.transition = "none";
+      el.style.transform = `translate(${dx}px, ${dy}px)`;
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!moved) return;
+      const from = el.getBoundingClientRect();
+      const next = `${from.top + from.height / 2 < window.innerHeight / 2 ? "t" : "b"}${from.left + from.width / 2 < window.innerWidth / 2 ? "l" : "r"}` as Corner;
+      flushSync(() => setCorner(next));
+      // From where it was dropped to its corner, in one glide.
+      el.style.transform = "";
+      const to = el.getBoundingClientRect();
+      el.style.transform = `translate(${from.left - to.left}px, ${from.top - to.top}px)`;
+      void el.offsetWidth;
+      el.style.transition = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "transform 280ms cubic-bezier(0.23, 1, 0.32, 1)";
+      el.style.transform = "";
+      try {
+        localStorage.setItem(CORNER_KEY, next);
+      } catch {}
+      setTimeout(() => (dragged.current = false), 300);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (!dragged.current) return;
+    dragged.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return { ref, corner, onPointerDown, onClickCapture };
+}
+
 /**
  * Lamio's call screen: the people of the call, their cameras and a shared screen, with the usual
  * controls. Large over the app, or small in a corner to keep writing while talking.
@@ -201,7 +301,7 @@ function DeviceMenu({ room, onClose }: { room: Room; onClose: () => void }) {
  * the entry the server asked Alfred for (see callEntry in server/alfred.ts).
  */
 export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: () => void }) {
-  const { me, users, userById, listen } = useApp();
+  const { me, users, userById, listen, conversations, titleOf } = useApp();
   const [room, setRoom] = useState<Room | null>(null);
   const [phase, setPhase] = useState<Phase>("connecting");
   const [problem, setProblem] = useState("");
@@ -216,8 +316,33 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   const [busy, setBusy] = useState<"mic" | "camera" | "screen" | "flip" | null>(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const closeDevices = useCallback(() => setDevicesOpen(false), []);
+  const pip = useCorner();
+  // In a conversation the call bears its name as I see it: the other person, not both of us.
+  const conversation = call.conversationId ? conversations.find((c) => c.id === call.conversationId) : undefined;
+  const title = conversation ? titleOf(conversation) : call.title;
+  /** A call between two people: it ends when the other one leaves, like a phone call. */
+  const direct = conversation?.kind === "dm";
+  const otherId = direct ? conversation?.otherUserId : undefined;
+
+  // Hanging up (or closing the page) before anyone answered: the call stops ringing for them at once.
+  const waiting = useRef(false);
+  const calledOff = useRef(false);
+  const callOff = useCallback(() => {
+    if (!waiting.current || calledOff.current) return;
+    calledOff.current = true;
+    const url = `/api/calls/${encodeURIComponent(call.slug)}/cancel`;
+    // A beacon still leaves when the page is going away.
+    if (!navigator.sendBeacon?.(url)) void fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+  }, [call.slug]);
+  useEffect(() => {
+    window.addEventListener("pagehide", callOff);
+    return () => window.removeEventListener("pagehide", callOff);
+  }, [callOff]);
   const leave = useRef(onLeave);
-  leave.current = onLeave;
+  leave.current = () => {
+    callOff();
+    onLeave();
+  };
 
   // Entering the room, and leaving it when the screen goes away.
   useEffect(() => {
@@ -320,18 +445,26 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   const everyoneDeclined = rung.length > 0 && rung.every((u) => declinedBy.includes(u.id));
   const ringing = phase === "live" && rung.length > 0 && !answered && !everyoneDeclined && now - startedAt < RING_MS;
   const noAnswer = rung.length > 0 && !answered && !everyoneDeclined && now - startedAt >= RING_MS;
+  // Still ringing somewhere (even if I could not get in myself): leaving now calls it off.
+  waiting.current = call.rings.length > 0 && !answered && !everyoneDeclined;
 
   // What the caller hears while it rings.
   useEffect(() => (ringing ? startTone("outgoing") : undefined), [ringing]);
 
-  // "Refuser" on the other side.
+  // "Refuser" on the other side. And the person who called hung up at the very second I answered:
+  // nobody is coming, the screen closes.
+  const alone = useRef(true);
   useEffect(
     () =>
       listen((event) => {
-        if (event.type !== "call" || event.slug !== call.slug || event.action !== "declined" || event.userId === me.id) return;
-        setDeclinedBy((ids) => (ids.includes(event.userId) ? ids : [...ids, event.userId]));
+        if (event.type !== "call" || event.slug !== call.slug || event.userId === me.id) return;
+        if (event.action === "declined") setDeclinedBy((ids) => (ids.includes(event.userId) ? ids : [...ids, event.userId]));
+        else if (event.action === "cancelled" && alone.current) {
+          toast(`${userById(event.userId)?.name.split(" ")[0] ?? "L'autre personne"} a raccroché.`);
+          leave.current();
+        }
       }),
-    [listen, call.slug, me.id],
+    [listen, call.slug, me.id, userById],
   );
   // Called one person, who declined: nothing left to wait for.
   useEffect(() => {
@@ -348,6 +481,14 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
     : [];
   const mine = people[0];
   const others = people.slice(1);
+  alone.current = others.length === 0;
+  // The other person of a direct call left: said for a moment, then the call is over for me too.
+  const left = direct && answered && phase === "live" && others.length === 0;
+  useEffect(() => {
+    if (!left) return;
+    const timer = setTimeout(() => leave.current(), 2600);
+    return () => clearTimeout(timer);
+  }, [left]);
   const sharing = people.find((x) => screenOf(x.p));
   const local = room?.localParticipant;
   const micOn = !!local?.isMicrophoneEnabled;
@@ -376,7 +517,7 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   const flip = () => cameraTrack && run("flip", () => cameraTrack.restartTrack({ facingMode: front ? "environment" : "user" }), () => "Impossible de changer de caméra.");
   const hangUp = () => {
     cue("leave");
-    onLeave();
+    leave.current();
   };
 
   // M and V, as in every call app, when not typing.
@@ -407,29 +548,38 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
     const shown = others.find((x) => x.p.isSpeaking) ?? others[0] ?? mine;
     const screen = sharing && screenOf(sharing.p);
     return (
-      <div role="dialog" aria-label={`Appel ${call.title}, réduit`} className="call-dark call-in fixed right-4 bottom-4 z-50 h-[190px] w-[300px] overflow-hidden rounded-2xl border border-line-strong bg-bg shadow-[0_24px_60px_-18px_rgba(0,0,0,0.6)] max-md:top-[calc(env(safe-area-inset-top)+58px)] max-md:right-3 max-md:bottom-auto max-md:h-[176px] max-md:w-[124px]">
-        <button type="button" onClick={() => setSmall(false)} aria-label="Agrandir l'appel" className="absolute inset-0">
-          {screen ? <Picture track={screen} fit="contain" /> : shown ? <Tile person={shown} mirror={shown.me && front} compact label={false} className="size-full rounded-none" /> : <span className="flex size-full items-center justify-center text-[12px] text-ink-2">{status}</span>}
-        </button>
-        <span className="pointer-events-none absolute top-2 left-2 flex max-w-[calc(100%-52px)] items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white">
-          <span className={cn("size-1.5 shrink-0 rounded-full", phase === "live" ? "bg-ok" : "bg-warn")} />
-          <span className="tabular truncate">{status || call.title}</span>
-        </span>
-        <button type="button" onClick={() => setSmall(false)} aria-label="Agrandir l'appel" title="Agrandir" className="press absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75">
-          <Maximize2 className="size-3.5" />
-        </button>
-        <div className="absolute inset-x-0 bottom-2 flex items-center justify-center gap-2">
-          <button type="button" onClick={() => void toggleMic()} aria-label={micOn ? "Couper le micro" : "Rétablir le micro"} aria-pressed={micOn} className={cn("press flex size-9 items-center justify-center rounded-full", micOn ? "bg-black/55 text-white hover:bg-black/75" : "bg-white text-[#181715]")}>
-            {micOn ? <Mic className="size-4" /> : <MicOff className="size-4" />}
+      <div ref={pip.ref} data-call="small" onPointerDown={pip.onPointerDown} onClickCapture={pip.onClickCapture} className={cn("fixed z-50 touch-none", CORNERS[pip.corner])}>
+        <div role="dialog" aria-label={`Appel ${title}, réduit`} className="call-dark call-in relative h-[190px] w-[300px] overflow-hidden rounded-2xl border border-line-strong bg-bg shadow-[0_24px_60px_-18px_rgba(0,0,0,0.6)] max-md:h-[176px] max-md:w-[124px]">
+          <button type="button" onClick={() => setSmall(false)} aria-label="Agrandir l'appel" className="absolute inset-0 cursor-grab active:cursor-grabbing">
+            {screen ? <Picture track={screen} fit="contain" /> : shown ? <Tile person={shown} mirror={shown.me && front} compact label={false} flat className="size-full" /> : <span className="flex size-full items-center justify-center px-3 text-center text-[12px] text-ink-2">{status}</span>}
           </button>
-          <button type="button" onClick={hangUp} aria-label="Quitter l'appel" className="press flex size-9 items-center justify-center rounded-full bg-danger text-white hover:brightness-110">
-            <PhoneOff className="size-4" />
+          <span className="pointer-events-none absolute top-2 left-2 flex max-w-[calc(100%-52px)] items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white">
+            <span className={cn("size-1.5 shrink-0 rounded-full", phase === "live" ? "bg-ok" : "bg-warn")} />
+            <span className="tabular truncate">{status || title}</span>
+          </span>
+          <button type="button" onClick={() => setSmall(false)} aria-label="Agrandir l'appel" title="Agrandir" className="press absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75">
+            <Maximize2 className="size-3.5" />
           </button>
+          <div className="absolute inset-x-0 bottom-2 flex items-center justify-center gap-2">
+            <button type="button" onClick={() => void toggleMic()} aria-label={micOn ? "Couper le micro" : "Rétablir le micro"} aria-pressed={micOn} className={cn("press flex size-9 items-center justify-center rounded-full", micOn ? "bg-black/55 text-white hover:bg-black/75" : "bg-white text-[#181715]")}>
+              {micOn ? <Mic className="size-4" /> : <MicOff className="size-4" />}
+            </button>
+            <button type="button" onClick={hangUp} aria-label="Quitter l'appel" className="press flex size-9 items-center justify-center rounded-full bg-danger text-white hover:brightness-110">
+              <PhoneOff className="size-4" />
+            </button>
+          </div>
+          {others.map((x) => [...x.p.audioTrackPublications.values()].map((pub) => pub.track && <Sound key={pub.trackSid} track={pub.track} />))}
         </div>
-        {others.map((x) => x.p.audioTrackPublications.size > 0 && [...x.p.audioTrackPublications.values()].map((pub) => pub.track && <Sound key={pub.trackSid} track={pub.track} />))}
       </div>
     );
   }
+
+  // My own picture, in a corner of the stage (top right on a phone, like every call app there).
+  const selfView = mine && cameraOf(mine.p) && (
+    <div className="absolute right-3 bottom-3 h-[150px] w-[220px] overflow-hidden rounded-2xl border border-white/15 bg-surface-2 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.7)] max-md:top-3 max-md:right-3 max-md:bottom-auto max-md:h-[168px] max-md:w-[112px]">
+      <Tile person={mine} mirror={front} compact label={false} flat className="size-full" />
+    </div>
+  );
 
   const stage = () => {
     if (phase === "failed") {
@@ -465,7 +615,7 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
             <Picture track={screenOf(sharing.p)!} fit="contain" />
             <span className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[12px] font-medium text-white">
               <MonitorUp className="size-3.5" />
-              {sharing.me ? "Tu partages ton écran" : `Écran de ${sharing.name}`}
+              {sharing.me ? "Tu partages ton écran" : `Écran ${ofName(sharing.name)}`}
             </span>
           </div>
           <div className="scroll-thin flex w-[200px] shrink-0 flex-col gap-2 overflow-y-auto max-md:h-[104px] max-md:w-full max-md:flex-row max-md:overflow-x-auto">
@@ -476,13 +626,14 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
         </div>
       );
     }
-    // Alone for now: who I am waiting for.
+    // Alone for now: who I am waiting for, and my own picture in its corner already (it stays there
+    // when the other person arrives).
     if (!others.length) {
-      const faces = rung.length ? rung : [];
+      const other = otherId ? userById(otherId) : undefined;
+      const faces = rung.length ? rung : other && other.id !== me.id ? [other] : [];
       return (
-        <div className="relative size-full overflow-hidden rounded-2xl bg-surface">
-          {cameraOf(mine.p) && <Picture track={cameraOf(mine.p)!} mirror={front} className="opacity-55" />}
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/25 p-6 text-center">
+        <div className="relative size-full overflow-hidden rounded-2xl bg-[radial-gradient(60%_60%_at_50%_40%,var(--surface-2),var(--surface))]">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-6 text-center">
             {faces.length > 0 && (
               <div className="flex items-center justify-center -space-x-3">
                 {faces.slice(0, 4).map((u) => (
@@ -494,13 +645,13 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
                         <span className="call-ripple" />
                       </>
                     )}
-                    <Face id={u.id} name={u.name} className="relative size-24 text-[30px] ring-4 ring-bg max-md:size-[88px]" />
+                    <Face id={u.id} name={u.name} solid className={cn("relative ring-4 ring-surface", faces.length > 1 ? "size-24 text-[30px] max-md:size-[88px]" : "size-32 text-[40px] max-md:size-28 max-md:text-[36px]")} />
                   </span>
                 ))}
               </div>
             )}
             <div>
-              <p className="font-display text-[30px] leading-tight">{faces.length ? faces.map((u) => u.name.split(" ")[0]).join(", ") : call.title}</p>
+              <p className="font-display text-[30px] leading-tight">{faces.length > 1 ? faces.map((u) => u.name.split(" ")[0]).join(", ") : (faces[0]?.name ?? title)}</p>
               <p className="mt-1.5 text-[14.5px] text-ink-2">
                 {everyoneDeclined
                   ? faces.length > 1 ? "Tout le monde a refusé l'appel." : "A refusé l'appel."
@@ -514,12 +665,14 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
                       </span>
                     </>
                   )
+                  : left ? "A quitté l'appel."
                   : noAnswer ? "Pas de réponse. L'invitation reste dans la conversation."
                   : answered ? "Tu es seul dans l'appel."
                   : "En attente des autres. L'invitation est dans la conversation."}
               </p>
             </div>
           </div>
+          {selfView}
         </div>
       );
     }
@@ -527,8 +680,8 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
     if (others.length === 1) {
       return (
         <div className="relative size-full">
-          <Tile person={others[0]} className="size-full" />
-          <Tile person={mine} mirror={front} compact label={false} className="absolute right-3 bottom-3 h-[150px] w-[220px] border border-white/15 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.7)] max-md:top-3 max-md:right-3 max-md:bottom-auto max-md:h-[168px] max-md:w-[112px]" />
+          <Tile person={others[0]} hero className="size-full" />
+          {selfView}
         </div>
       );
     }
@@ -545,10 +698,10 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   const muted = room && !room.canPlaybackAudio;
 
   return (
-    <div role="dialog" aria-label={`Appel ${call.title}`} className="call-dark call-in fixed inset-3 z-50 flex flex-col overflow-hidden rounded-[22px] border border-line-strong bg-bg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)] max-md:inset-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
+    <div role="dialog" aria-label={`Appel ${title}`} data-call="large" className="call-dark call-in fixed inset-3 z-50 flex flex-col overflow-hidden rounded-[22px] border border-line-strong bg-bg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)] max-md:inset-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
       <header className="flex h-12 shrink-0 items-center gap-2.5 px-4 max-md:h-11 max-md:px-3">
         <span className={cn("size-2 shrink-0 rounded-full", phase === "live" ? "bg-ok" : phase === "failed" ? "bg-danger" : "animate-pulse bg-warn")} aria-hidden />
-        <span className="min-w-0 truncate text-[14px] font-medium">{call.title}</span>
+        <span className="min-w-0 truncate text-[14px] font-medium">{title}</span>
         <span className="tabular shrink-0 text-[13px] text-ink-2" aria-live="polite">
           {status}
         </span>
@@ -559,7 +712,7 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
             {people.length}
           </span>
         )}
-        <button type="button" onClick={() => setSmall(true)} aria-label="Réduire l'appel" title="Réduire (continuer à écrire pendant l'appel)" className="press flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-white/10 hover:text-ink">
+        <button type="button" onClick={() => setSmall(true)} aria-label="Réduire l'appel" title="Réduire l'appel" className="press flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-white/10 hover:text-ink">
           <Minimize2 className="size-4" />
         </button>
       </header>
@@ -567,7 +720,7 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
       <div className="relative min-h-0 flex-1 px-2 max-md:px-1.5">{stage()}</div>
 
       {muted && (
-        <button type="button" onClick={() => void room.startAudio().then(refresh)} className="press absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white px-4 py-2 text-[13px] font-medium text-[#181715] shadow-lg">
+        <button type="button" onClick={() => void room.startAudio().then(refresh)} className="press absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white px-4 py-2 text-[13px] font-medium text-[#181715] shadow-lg max-md:top-[calc(env(safe-area-inset-top)+60px)] max-md:left-4 max-md:translate-x-0">
           <Volume2 className="size-4" />
           Activer le son
         </button>
@@ -606,4 +759,3 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   );
 }
 
-export { ConnectionState };
