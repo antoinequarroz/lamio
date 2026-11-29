@@ -258,6 +258,24 @@ export function db() {
   // The account of an incoming webhook: shown as the author of its messages, never as a person.
   addColumn("users", "bot", "integer not null default 0");
   conn.exec("create index if not exists messages_parent on messages (parent_id) where parent_id is not null");
+  // Calendar reminders: each person's choices (lead in minutes, null = never; muted = calendar ids as JSON).
+  // No row = the defaults (see server/reminders.ts).
+  conn.exec(`create table if not exists calendar_prefs (
+    user_id text primary key references users (id) on delete cascade,
+    lead integer,
+    all_day integer not null default 0,
+    muted text not null default '[]',
+    updated_at text not null
+  )`);
+  // Calendar reminders already sent: the only thing Lamio remembers of an event (key = the occurrence
+  // and its start), so nobody is told twice. Rows are forgotten after a few days.
+  conn.exec(`create table if not exists calendar_reminded (
+    user_id text not null references users (id) on delete cascade,
+    key text not null,
+    sent_at text not null,
+    primary key (user_id, key)
+  )`);
+  conn.exec("create index if not exists calendar_reminded_sent on calendar_reminded (sent_at)");
   globalForDb.__appDb = { dir, conn };
   return conn;
 }
