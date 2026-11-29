@@ -43,6 +43,9 @@ export function alertMessages(tokens: string[], alert: PushAlert, badge: number)
   return tokens.map((token) => ({ token, collapseId: alert.id, payload: { aps, url: alert.url }, ...(alert.expiresAt && { expiresAt: alert.expiresAt }) }));
 }
 
+/** Whether a push can reach this person: the Apple key is there and one of their iPhones is known. */
+export const reachesPhone = (userId: string, config: ApnsConfig | null = apnsConfig()) => !!config && devices.pushDevices(userId).some((d) => d.platform === "ios");
+
 type Deps = { config?: ApnsConfig | null; send?: (c: ApnsConfig, m: ApnsMessage[]) => Promise<ApnsResult[]> };
 
 /** Sends one alert to the iPhones of these people. Dead tokens are forgotten. Never throws. */

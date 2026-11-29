@@ -1,11 +1,12 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { videoRoom } from "@/lib/calendar";
+import { dayOf, reminderLine } from "@/lib/reminders";
 import type { CalendarEvent, EventReminder, ReminderPrefs, ServerEvent } from "@/lib/types";
 import { alfredConfig, readCalendar } from "./alfred";
 import { db, listUsers, mayOpenModule } from "./db";
-import { publish } from "./events";
-import { pushAlert, type PushAlert } from "./push/alert";
+import { listening, publish } from "./events";
+import { pushAlert, reachesPhone, type PushAlert } from "./push/alert";
 
 /*
  * Reminders before an event of the calendar, like a calendar app: a little before it starts, the
@@ -15,6 +16,9 @@ import { pushAlert, type PushAlert } from "./push/alert";
  * Lamio keeps no event. A pass every 30 seconds reads Alfred once for everybody, decides who is due
  * what (dueReminders, a pure function), and only remembers which reminders it sent, so that nobody
  * is told twice: not by two passes, not after a restart.
+ *
+ * A reminder nobody could hear (no open app, no iPhone) is not counted as sent: it stays due until
+ * its event starts, so opening Lamio a few minutes later still says it.
  */
 
 const ZONE = "Europe/Zurich";
@@ -121,12 +125,6 @@ function validDay(day: string) {
   const t = Date.parse(`${day}T00:00:00Z`);
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === day;
 }
-
-/** "2026-11-29": the day of an instant on the clocks of a time zone. */
-const dayOf = (t: number, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
-
-/** The day after a day ("2026-11-30" → "2026-12-01"). */
-const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
 
 const zurichClock = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
 
@@ -244,39 +242,12 @@ export function toReminder(e: CalendarEvent, minutes: number, alfredUrl: string)
   return { key: e.key, id: e.id, calendarId: e.calendarId, title: e.title, start: e.start, end: e.end, allDay: e.allDay, location: room && /^visio$/i.test(place) ? "" : place, minutes, room };
 }
 
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /**
- * The line under the title: « Dans 10 min · 14:00 – 15:00 · Studio, Rue du Rhône 12 »,
- * « Maintenant · 14:00 – 15:00 · Visio », « Demain · 09:00 – 10:00 », « Aujourd'hui · toute la journée ».
- * The server writes it for Zurich (the push); the open app writes the same line on its own clock
- * (reminderLine in components/calendar/reminder-notifier.tsx: change the two together).
+ * The line under the title, as the iPhone's notification says it: on Zurich's clocks, a phone gets
+ * it whatever the server's own time zone is. The open app writes the same line on its device's
+ * clock (reminderLine in lib/reminders.ts, the one place where it is written).
  */
-export function reminderBody(r: EventReminder, now: number, timeZone = ZONE): string {
-  const parts: string[] = [];
-  if (r.allDay) {
-    const days = Math.round((Date.parse(r.end) - Date.parse(r.start)) / DAY_MS);
-    // Dates have no time zone: read and written as UTC days. The end is excluded.
-    parts.push("Aujourd'hui", days > 1 ? `jusqu'au ${new Date(Date.parse(r.end) - DAY_MS).toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}` : "toute la journée");
-  } else {
-    const start = Date.parse(r.start);
-    const end = Date.parse(r.end);
-    const time = (t: number) => new Date(t).toLocaleTimeString("fr-CH", { hour: "2-digit", minute: "2-digit", timeZone });
-    const today = dayOf(now, timeZone);
-    const day = dayOf(start, timeZone);
-    const m = r.minutes;
-    if (m <= 0) parts.push("Maintenant");
-    else if (m < 60) parts.push(`Dans ${m} min`);
-    else if (m <= 120 || day === today) parts.push(`Dans ${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, "0")}` : ""}`);
-    else if (day === dayAfter(today)) parts.push("Demain");
-    else parts.push(capital(new Date(start).toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", timeZone })));
-    // An event that runs over several days says on which day it ends.
-    parts.push(end === start ? time(start) : end - start <= DAY_MS ? `${time(start)} – ${time(end)}` : `${time(start)} – ${new Date(end).toLocaleDateString("fr-CH", { day: "numeric", month: "short", timeZone })} ${time(end)}`);
-  }
-  if (r.location) parts.push(r.location);
-  if (r.room) parts.push("Visio");
-  return parts.join(" · ");
-}
+export const reminderBody = (r: EventReminder, now: number, timeZone = ZONE) => reminderLine(r, now, timeZone);
 
 /**
  * Where the notification opens the app: the calendar on the event's day (in Zurich), on this event.
@@ -321,6 +292,8 @@ export type Deps = {
   read: (start: Date, end: Date) => Promise<{ events: CalendarEvent[] }>;
   publish: (event: ServerEvent, audience: string[]) => void;
   push: (userIds: string[], alert: PushAlert) => Promise<unknown>;
+  /** Whether telling this person now can reach them: an open app is listening, or one of their iPhones takes a push. */
+  reachable: (userId: string) => boolean;
   clock: () => number;
   /** Runs something a little later (a reminder that falls due between two passes). */
   later: (run: () => void, ms: number) => void;
@@ -331,6 +304,7 @@ const defaults: Deps = {
   read: (start, end) => readCalendar(start, end),
   publish,
   push: (userIds, alert) => pushAlert(userIds, alert),
+  reachable: (userId) => listening(userId) || reachesPhone(userId),
   clock: () => Date.now(),
   later: (run, ms) => void setTimeout(run, ms).unref?.(),
 };
@@ -343,6 +317,8 @@ function announce(events: CalendarEvent[], alfredUrl: string, deps: Deps): Choic
     let due: Due[] = [];
     try {
       due = dueReminders(events, prefs, now, sentTo(userId));
+      // Nobody to tell: what is due waits for a later pass, with the minutes left then.
+      if (due.length && !deps.reachable(userId)) due = [];
     } catch {}
     for (const { event, key, minutes } of due) {
       // An event that cannot be told, or a send that fails, never silences the ones after it.

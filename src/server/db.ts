@@ -270,8 +270,6 @@ export function db() {
     lead_since text,
     lead_before integer
   )`);
-  addColumn("calendar_prefs", "lead_since", "text");
-  addColumn("calendar_prefs", "lead_before", "integer");
   // Calendar reminders already sent: the only thing Lamio remembers of an event (key = the occurrence
   // and its start), so nobody is told twice. Rows are forgotten after a few days.
   conn.exec(`create table if not exists calendar_reminded (

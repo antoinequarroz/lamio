@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as users from "@/server/db";
 import * as devices from "@/server/mail/store";
-import { alertMessages, pushAlert, type PushAlert } from "./alert";
+import { alertMessages, pushAlert, reachesPhone, type PushAlert } from "./alert";
 import type { ApnsConfig, ApnsMessage } from "./apns";
 
 const CONFIG: ApnsConfig = { key: "k", keyId: "id", teamId: "team", topic: "ch.exemple.app", host: "api.sandbox.push.apple.com" };
@@ -59,6 +59,16 @@ describe("notification sur l'iPhone", () => {
     // The dead one is forgotten: the next alert only goes to the phone that is left.
     await pushAlert([ana.id], CALL, { config: CONFIG, send });
     expect(sent[1].map((m) => m.token)).toEqual(["aa11"]);
+  });
+
+  it("sait si une notification peut atteindre quelqu'un : la clé d'Apple est là et l'un de ses iPhone est connu", () => {
+    const ana = users.createFirstUser({ email: "ana@exemple.ch", name: "Ana", salt: "s", hash: "h" })!;
+    const bob = users.createUser({ email: "bob@exemple.ch", name: "Bob", salt: "s", hash: "h", role: "member" })!;
+    expect(reachesPhone(ana.id, CONFIG)).toBe(false);
+    devices.savePushDevice(ana.id, "aa11", "ios");
+    expect(reachesPhone(ana.id, CONFIG)).toBe(true);
+    expect(reachesPhone(bob.id, CONFIG)).toBe(false);
+    expect(reachesPhone(ana.id, null)).toBe(false);
   });
 
   it("sans la clé d'Apple, sans personne ou sans iPhone : rien n'est envoyé, et jamais d'erreur", async () => {

@@ -443,6 +443,8 @@ describe("rappels : la passe", () => {
       reads: [] as { start: Date; end: Date }[],
       sent: [] as Sent[],
       pushes: [] as { userIds: string[]; alert: PushAlert }[],
+      /** Who has no open app and no iPhone. */
+      away: new Set<string>(),
       timers: [] as { run: () => void; ms: number }[],
       deps: {} as Deps,
       at: (iso: string) => void (w.now = at(iso)),
@@ -458,6 +460,7 @@ describe("rappels : la passe", () => {
         if (e.type === "reminder") for (const userId of audience) w.sent.push({ userId, reminder: e.reminder });
       },
       push: async (userIds, alert) => void w.pushes.push({ userIds, alert }),
+      reachable: (userId) => !w.away.has(userId),
       clock: () => w.now,
       later: (run, ms) => void w.timers.push({ run, ms }),
     };
@@ -533,6 +536,53 @@ describe("rappels : la passe", () => {
     expect(rows).toEqual([[{ key: "e1|@2026-11-30T13:00:00.000Z" }]]);
     expect(w.sent.map((s) => s.reminder.title)).toEqual(["Point équipe"]);
     expect(w.pushes).toHaveLength(1);
+  });
+
+  it("personne à prévenir (ni app ouverte, ni iPhone) : le rappel attend, et part dès que j'ouvre Lamio, avec le temps qui reste", async () => {
+    const w = world([event()], "2026-11-30T12:50:10.000Z");
+    w.away.add(ana.id);
+    await tick(w.deps);
+    w.at("2026-11-30T12:53:10.000Z");
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+    expect(w.pushes).toEqual([]);
+    // Nothing was noted as told.
+    expect(store.db().prepare("select count(*) as n from calendar_reminded").get()).toEqual({ n: 0 });
+
+    // Lamio is opened three minutes before the start.
+    w.away.clear();
+    w.at("2026-11-30T12:56:40.000Z");
+    await tick(w.deps);
+    expect(w.sent.map((s) => [s.userId, s.reminder.minutes])).toEqual([[ana.id, 4]]);
+    expect(w.pushes).toHaveLength(1);
+    w.at("2026-11-30T12:57:10.000Z");
+    await tick(w.deps);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("personne à prévenir jusqu'au début : rien n'est dit après coup", async () => {
+    const w = world([event()], "2026-11-30T12:50:10.000Z");
+    w.away.add(ana.id);
+    await tick(w.deps);
+    w.away.clear();
+    w.at("2026-11-30T13:00:10.000Z");
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("l'absence de l'un ne retient pas le rappel de l'autre, et ne pas savoir si quelqu'un écoute n'empêche pas de prévenir", async () => {
+    store.setModuleAccess("agenda", bob.id, true);
+    const w = world([event()], "2026-11-30T12:50:10.000Z");
+    w.away.add(ana.id);
+    await tick(w.deps);
+    expect(w.sent.map((s) => s.userId)).toEqual([bob.id]);
+
+    w.deps.reachable = () => {
+      throw new Error("la base ne répond pas");
+    };
+    w.at("2026-11-30T12:50:40.000Z");
+    await tick(w.deps);
+    expect(w.sent.map((s) => s.userId)).toEqual([bob.id, ana.id]);
   });
 
   it("ne lit pas Alfred quand le calendrier n'est pas branché ou que personne ne veut de rappel", async () => {
