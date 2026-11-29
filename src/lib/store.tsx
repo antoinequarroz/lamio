@@ -34,9 +34,20 @@ type Store = AppState & {
    * False when it could not.
    */
   joinCall: (call: CallInfo, opts?: { video?: boolean; conversationId?: string; rings?: string[]; eventAt?: string }) => Promise<boolean>;
-  /** Starts a call in a conversation, audio or video, and enters it. */
+  /**
+   * Starts a call in a conversation, audio or video, and enters it. When a call already rings for me
+   * there, the server answers with that one: I answer it instead of calling across it.
+   */
   startCall: (conversationId: string, video: boolean) => Promise<void>;
+  /** Closes the call screen. The call itself is not told anything: see endCall. */
   leaveCall: () => void;
+  /**
+   * Hangs up the call I am in, the way its screen does (a call of mine that still rings people is
+   * called off), to take another one. Just closes the screen when none is there to say how.
+   */
+  endCall: () => void;
+  /** The call screen says how it leaves the call, for endCall. Returns the function that takes it back. */
+  registerCallScreen: (leave: () => void) => () => void;
 };
 
 /**
@@ -44,6 +55,21 @@ type Store = AppState & {
  * ringing (I started it in a direct conversation or a small private channel), empty otherwise.
  */
 export type OpenCall = { slug: string; title: string; video: boolean; entry: CallEntry; conversationId: string | null; rings: string[] };
+
+/** Said when the call screen cannot be shown (here before anything is asked of the server, and by the call window). */
+export const NO_CALL_SCREEN = "Impossible d'ouvrir l'écran d'appel. Recharge Lamio et réessaie.";
+
+/**
+ * The call screen is a chunk of its own (it brings the video engine's client with it) and may fail
+ * to load: Lamio was updated since this page was opened, or the network dropped for a second.
+ * Loaded before the server is asked anything: a call whose screen cannot open must not ring anyone,
+ * and an answer that cannot be shown must not count as one.
+ */
+const callScreenLoads = () =>
+  import("@/components/call/room").then(
+    () => true,
+    () => (toast.error(NO_CALL_SCREEN), false),
+  );
 
 const Ctx = createContext<Store | null>(null);
 
@@ -69,6 +95,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     inCall.current = true;
     try {
+      if (!(await callScreenLoads())) return (inCall.current = false);
       // A call of a conversation is open to who reads the conversation; the room of an event, to who sees the calendar.
       const entry = opts?.eventAt
         ? await api<CallEntry>(`/api/calendar/video/${encodeURIComponent(info.slug)}/join`, { method: "POST", json: { at: opts.eventAt } })
@@ -83,26 +110,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
   }, []);
-  const startCall = useCallback<Store["startCall"]>(
-    async (conversationId, video) => {
-      if (inCall.current) return void toast("Tu es déjà en appel", { id: "in-call", description: "Quitte l'appel en cours pour en lancer un autre." });
-      try {
-        // The server took my entry before it rang anyone: the call screen opens with it.
-        inCall.current = true;
-        const started = await api<StartedCall>(`/api/conversations/${conversationId}/call`, { method: "POST", json: { video } });
-        setCall({ slug: started.call.slug, title: started.call.title, video, entry: started.entry, conversationId, rings: started.rings });
-        toast.dismiss(`call:${started.call.slug}`);
-      } catch (err) {
-        inCall.current = false;
-        toast.error((err as Error).message);
-      }
-    },
-    [],
-  );
+  /** A call is being started: two buttons pressed one after the other (the header's, a card's) start one call. */
+  const starting = useRef(false);
+  const startCall = useCallback<Store["startCall"]>(async (conversationId, video) => {
+    if (starting.current) return;
+    if (inCall.current) return void toast("Tu es déjà en appel", { id: "in-call", description: "Quitte l'appel en cours pour en lancer un autre." });
+    starting.current = inCall.current = true;
+    try {
+      if (!(await callScreenLoads())) return void (inCall.current = false);
+      // The server took my entry before it rang anyone: the call screen opens with it.
+      const started = await api<StartedCall>(`/api/conversations/${conversationId}/call`, { method: "POST", json: { video } });
+      setCall({ slug: started.call.slug, title: started.call.title, video, entry: started.entry, conversationId, rings: started.rings });
+      toast.dismiss(`call:${started.call.slug}`);
+    } catch (err) {
+      inCall.current = false;
+      toast.error((err as Error).message);
+    } finally {
+      starting.current = false;
+    }
+  }, []);
   const leaveCall = useCallback(() => {
     inCall.current = false;
     setCall(null);
   }, []);
+  const screenLeave = useRef<(() => void) | null>(null);
+  const registerCallScreen = useCallback<Store["registerCallScreen"]>((leave) => {
+    screenLeave.current = leave;
+    return () => {
+      if (screenLeave.current === leave) screenLeave.current = null;
+    };
+  }, []);
+  const endCall = useCallback(() => (screenLeave.current ?? leaveCall)(), [leaveCall]);
   const [dialog, setDialog] = useState<Store["dialog"]>(null);
   const active = useRef<string | null>(null);
   const meId = useRef("");
@@ -206,8 +244,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       joinCall,
       startCall,
       leaveCall,
+      endCall,
+      registerCallScreen,
     };
-  }, [state, error, reload, setActive, markRead, isReading, listen, commandOpen, dialog, call, joinCall, startCall, leaveCall]);
+  }, [state, error, reload, setActive, markRead, isReading, listen, commandOpen, dialog, call, joinCall, startCall, leaveCall, endCall, registerCallScreen]);
 
   if (!store) {
     return error ? (
