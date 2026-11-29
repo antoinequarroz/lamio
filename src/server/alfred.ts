@@ -1,6 +1,7 @@
 import "server-only";
 import { videoRoom } from "@/lib/calendar";
 import type { CalendarBooking, CalendarData, CalendarEvent, CalendarSource, EventInput, RepeatRule } from "@/lib/types";
+import { callName } from "@/lib/utils";
 
 /**
  * The calendar of Alfred, shown inside Lamio without copying it.
@@ -64,6 +65,8 @@ async function call<T>(path: string, fetcher: Fetcher, env: Record<string, strin
     // Alfred's own refusals (bad input, read-only calendar, unknown event, conflict with iCloud) are passed on as they are.
     throw new AlfredError(error, [400, 403, 404, 409].includes(res.status) ? res.status : 502);
   }
+  // Every answer of Alfred's API is an object or a list: anything else (an empty answer, the page of a proxy in front of it) is not Alfred speaking.
+  if (data === null || typeof data !== "object") throw new AlfredError("Réponse d'Alfred illisible", 502);
   return data as T;
 }
 
@@ -210,7 +213,11 @@ export async function eventHasRoom(slug: string, at: Date, fetcher: Fetcher = fe
   if (!config) return false;
   const DAY = 86_400_000;
   // Two days each way: an all-day event is a date, read in the browser's time zone.
-  const { events } = await readCalendar(new Date(at.getTime() - 2 * DAY), new Date(at.getTime() + 2 * DAY), fetcher, env);
+  const start = new Date(at.getTime() - 2 * DAY);
+  const end = new Date(at.getTime() + 2 * DAY);
+  // No calendar holds an event outside the years written with four digits (and near its own limits Date has no such days to give): no room there.
+  if (!(start.getUTCFullYear() >= 1 && end.getUTCFullYear() <= 9999)) return false;
+  const { events } = await readCalendar(start, end, fetcher, env);
   return events.some((e) => videoRoom(e, config.url)?.slug === slug);
 }
 
@@ -222,41 +229,76 @@ export async function callStatus(slug: string, fetcher: Fetcher = fetch, env: Re
 /**
  * The address of the call for one person, in Alfred's room page, entering without waiting room.
  * It must be on Alfred's public address: it is what "Ouvrir dans le navigateur" opens when Lamio's
- * own call screen cannot be used.
+ * own call screen cannot be used. The name goes there the way Alfred accepts one (see callName).
  */
 export async function callPass(slug: string, name: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env) {
   const config = alfredConfig(env);
-  const r = await call<{ url: string }>(`/api/v1/video/rooms/${encodeURIComponent(slug)}/passes`, fetcher, env, "POST", { name: name.slice(0, 50) });
+  const r = await call<{ url: string }>(`/api/v1/video/rooms/${encodeURIComponent(slug)}/passes`, fetcher, env, "POST", { name: callName(name) });
   if (!config || typeof r.url !== "string" || !r.url.startsWith(`${config.url}/v/`)) throw new AlfredError("Réponse d'Alfred illisible", 502);
   return { url: r.url };
+}
+
+/*
+ * One pass per person and call, kept in memory. For Alfred a pass is one participant: shown again
+ * (a retry, a reload, another device), it takes the place of the earlier connection and keeps its
+ * seat, where a new pass each time put the same person in the call twice. A pass carries the name
+ * the person had when it was asked. Kept a little less long than Alfred keeps it (12 hours, in its
+ * own memory: all are forgotten when it restarts).
+ */
+type KeptPass = { page: Promise<string>; until: number };
+const globalForPasses = globalThis as unknown as { __callPasses?: Map<string, KeptPass> };
+const passes = (globalForPasses.__callPasses ??= new Map<string, KeptPass>());
+const PASS_MS = 11 * 3_600_000;
+const PASS_MAX = 2000;
+
+const passKey = (slug: string, userId: string) => `${slug}:${userId}`;
+const passOf = (page: string) => new URL(page).searchParams.get("pass");
+
+/** This person's pass for this call (its page in Alfred): the one kept, or a new one. Two requests at the same time ask Alfred once. */
+function keptPass(slug: string, person: { id: string; name: string }, fetcher: Fetcher, env: Record<string, string | undefined>): Promise<string> {
+  const key = passKey(slug, person.id);
+  const nowMs = Date.now();
+  const kept = passes.get(key);
+  if (kept && kept.until > nowMs) return kept.page;
+  for (const [k, p] of passes) if (p.until <= nowMs) passes.delete(k);
+  const page = callPass(slug, person.name, fetcher, env).then(({ url }) => {
+    if (!passOf(url)) throw new AlfredError("Réponse d'Alfred illisible", 502);
+    return url;
+  });
+  passes.set(key, { page, until: nowMs + PASS_MS });
+  // Bounded: beyond that the oldest goes, and its person simply gets a new pass.
+  if (passes.size > PASS_MAX) passes.delete(passes.keys().next().value as string);
+  // Alfred gave none: nothing to keep, the next request asks again.
+  page.catch(() => forgetPass(key, page));
+  return page;
+}
+
+/** Forgets a pass, unless another request has put a newer one in its place meanwhile. */
+function forgetPass(key: string, page: Promise<string>) {
+  if (passes.get(key)?.page === page) passes.delete(key);
 }
 
 /** What Lamio's call screen needs to enter the room itself: the video server and a short-lived entry token. */
 export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
 
-/** Alfred's refusals at the door of a room, said as they are: full, ended, video server down, too many entries. */
-const ENTRY_REFUSALS = [400, 403, 404, 409, 410, 429, 503];
+/** Alfred's refusals at the door of a room, said as they are: unknown, ended or closed, video switched off or down. */
+const ENTRY_REFUSALS = [403, 404, 410, 503];
 
 /**
- * Entering a call from Lamio's own call screen (no page of Alfred in between).
- *
- * Alfred keeps the engine: Lamio asks it for this person's pass, then trades the pass for what
- * Alfred's own room page gets — the address of the video server (LiveKit) and an entry token that
- * lasts two minutes, under the person's Lamio name and without waiting room. The browser then
- * talks to the video server directly; Lamio's token of Alfred never leaves the server.
+ * Trades a pass at the room's public door for what Alfred's own room page gets. Null when Alfred
+ * does not know the pass: whoever knocks is then a guest to it, asked for a name (400, Lamio sends
+ * none) or given a place in the waiting room.
  */
-export async function callEntry(slug: string, name: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env): Promise<CallEntry> {
+async function tradePass(slug: string, page: string, fetcher: Fetcher, env: Record<string, string | undefined>): Promise<Omit<CallEntry, "page"> | null> {
   const config = alfredConfig(env);
-  const { url: page } = await callPass(slug, name, fetcher, env);
-  const pass = new URL(page).searchParams.get("pass");
-  if (!config || !pass) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  if (!config) throw new AlfredError("Le calendrier n'est pas branché", 503);
   let res: Response;
   try {
     // The room's public door: the pass is what opens it, Lamio's own token is not sent there.
     res = await fetcher(`${config.apiUrl}/api/public/video/rooms/${encodeURIComponent(slug)}/join`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ pass }),
+      body: JSON.stringify({ pass: passOf(page) }),
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -266,7 +308,32 @@ export async function callEntry(slug: string, name: string, fetcher: Fetcher = f
   const data = (await res.json().catch(() => null)) as { url?: unknown; token?: unknown; quality?: unknown; error?: unknown; waiting?: unknown } | null;
   // Alfred counts the entries by address, and every entry of Lamio comes from Lamio's server: said in Lamio's own words.
   if (res.status === 429) throw new AlfredError("Trop d'entrées dans des appels en peu de temps. Réessaie dans quelques minutes.", 429);
+  // How many seats a room has is Alfred's setting, which Lamio does not know: no number here.
+  if (res.status === 409) throw new AlfredError("Cet appel est complet. Réessaie quand quelqu'un l'aura quitté.", 409);
+  if (res.status === 400 || (res.ok && data?.waiting === true)) return null;
   if (!res.ok) throw new AlfredError(typeof data?.error === "string" ? data.error : `Alfred a répondu ${res.status}`, ENTRY_REFUSALS.includes(res.status) ? res.status : 502);
   if (!data || typeof data.url !== "string" || !/^wss?:\/\/[^\s/]+/.test(data.url) || typeof data.token !== "string" || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(data.token)) throw new AlfredError("Réponse d'Alfred illisible", 502);
-  return { url: data.url.replace(/\/+$/, ""), token: data.token, quality: data.quality === "eco" ? "eco" : "standard", page };
+  return { url: data.url.replace(/\/+$/, ""), token: data.token, quality: data.quality === "eco" ? "eco" : "standard" };
+}
+
+/**
+ * Entering a call from Lamio's own call screen (no page of Alfred in between).
+ *
+ * Alfred keeps the engine: Lamio asks it for this person's pass (once per call, see above), then
+ * trades the pass for what Alfred's own room page gets — the address of the video server (LiveKit)
+ * and an entry token that lasts two minutes, under the person's Lamio name and without waiting room.
+ * The browser then talks to the video server directly; Lamio's token of Alfred never leaves the server.
+ */
+export async function callEntry(slug: string, person: { id: string; name: string }, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env): Promise<CallEntry> {
+  const asked = keptPass(slug, person, fetcher, env);
+  let page = await asked;
+  let entry = await tradePass(slug, page, fetcher, env);
+  if (!entry) {
+    // Alfred has forgotten this pass (it restarted): a new one, traded once. Never more: what the door says to a guest is not for the call screen.
+    forgetPass(passKey(slug, person.id), asked);
+    page = await keptPass(slug, person, fetcher, env);
+    entry = await tradePass(slug, page, fetcher, env);
+  }
+  if (!entry) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  return { ...entry, page };
 }

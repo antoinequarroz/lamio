@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { validSlug } from "@/server/alfred";
+import { callStatus, validSlug } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
-import { cancelCall, missedCallAlert, stillRings } from "@/server/calls";
+import { callAnswered, cancelCall, missedCallAlert, stillRings } from "@/server/calls";
 import { callStartedBy, RING_MS, ringAudience } from "@/server/db";
 import { publish } from "@/server/events";
 import { fail, unauthorized } from "@/server/http";
@@ -19,6 +19,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   // Also a little after it stopped ringing ("Pas de réponse", then the caller leaves): its card says so at once.
   const conversationId = validSlug(slug) ? callStartedBy(slug, me.id, Date.now(), 2 * RING_MS) : null;
   if (!conversationId) return fail("Appel introuvable", 404);
+  // The caller's screen may say this without having seen anyone (it never got into the room) while
+  // others answered and talk: two people who have each other keep their call, its starter merely
+  // left it. Alone in it, or when Alfred cannot say, the call is over as below: nobody is coming.
+  if (callAnswered(slug) && ((await callStatus(slug).catch(() => null))?.live ?? 0) >= 2) return NextResponse.json({ ok: true });
   const ring = ringAudience(conversationId, me.id);
   // Who had neither answered nor declined while it rang: for them it is a missed call. (Once it has
   // rung out they were told already, by the timer set when the call started.)
