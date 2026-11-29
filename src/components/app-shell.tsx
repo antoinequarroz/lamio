@@ -17,6 +17,7 @@ import { CallWindow } from "./call";
 import { CommandMenu } from "./command-menu";
 import { NewChannelDialog, NewDmDialog } from "./dialogs";
 import { ResizeHandle } from "./resize-handle";
+import { TooltipLayer } from "./tooltip";
 import { Logo } from "./logo";
 import { ModulePicto } from "./module-icon";
 import { Avatar, Kbd, primaryClass } from "./ui";
@@ -84,7 +85,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       )}
       <main className="flex min-w-0 flex-1 flex-col p-2 pl-0 max-md:p-0">
         {/* On a phone: the same rounded card on the grain as on the site, without the frosted glass (costly to repaint while scrolling). */}
-        <div ref={page} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-surface/70 shadow-card backdrop-blur-xl max-md:mx-1.5 max-md:mt-1 max-md:mb-1 max-md:rounded-[22px] max-md:bg-surface/80 max-md:backdrop-blur-none">{children}</div>
+        <div ref={page} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-line bg-surface/75 shadow-page backdrop-blur-xl max-md:mx-1.5 max-md:mt-1 max-md:mb-1 max-md:rounded-[22px] max-md:bg-surface/80 max-md:backdrop-blur-none">{children}</div>
         <Suspense>
           <TabBar />
         </Suspense>
@@ -99,7 +100,8 @@ function Shell({ children }: { children: React.ReactNode }) {
         // On the iPhone the page runs under the notch and the home bar: keep toasts clear of them.
         offset={{ top: "calc(24px + env(safe-area-inset-top))", right: "calc(24px + env(safe-area-inset-right))", bottom: "calc(24px + env(safe-area-inset-bottom))", left: "calc(24px + env(safe-area-inset-left))" }}
         mobileOffset={{ top: "calc(16px + env(safe-area-inset-top))", right: "calc(16px + env(safe-area-inset-right))", bottom: "calc(16px + env(safe-area-inset-bottom))", left: "calc(16px + env(safe-area-inset-left))" }}
-        toastOptions={{ className: "!rounded-xl !border-line-strong !bg-surface !text-ink !shadow-card !font-sans", classNames: { description: "!text-ink-2", actionButton: "!bg-ink !text-bg !rounded-md !font-medium" } }} />
+        toastOptions={{ className: "!rounded-[14px] !border-line-strong !bg-surface !text-ink !shadow-pop !font-sans !gap-2.5", classNames: { description: "!text-ink-2", actionButton: "!bg-ink !text-bg !rounded-lg !font-medium !h-7 !px-2.5" } }} />
+      <TooltipLayer />
     </div>
   );
 }
@@ -128,7 +130,7 @@ function Rail({ onExpand }: { onExpand: () => void }) {
         const active = isUnder(pathname, href);
         const dot = (href === "/c" && unread > 0) || (href === "/mail" && !!mail?.unread);
         return (
-          <Link key={href} href={href} aria-label={label} title={label} className={cn(button, active ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink")}>
+          <Link key={href} href={href} aria-label={label} title={label} className={cn(button, active ? "bg-surface text-ink shadow-soft ring-1 ring-line" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink")}>
             <Icon className={cn("size-[18px]", active ? "text-accent" : "text-ink-3")} />
             {dot && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent ring-2 ring-bg" />}
           </Link>
@@ -164,13 +166,14 @@ function Sidebar({ onCollapse }: { onCollapse: () => void }) {
         </button>
       </div>
 
-      <div className="mb-2 flex gap-1.5">
-        <button onClick={() => setDialog("dm")} className={cn("press flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-[13px] font-medium", primaryClass)}>
-          <SquarePen className="size-4" strokeWidth={2.2} />
-          Nouveau message
+      <div className="mb-3 flex gap-1.5">
+        <button onClick={() => setCommandOpen(true)} className="press group flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-line-strong bg-surface/80 pr-1.5 pl-2.5 text-left text-[13px] text-ink-3 shadow-soft hover:border-ink/20 hover:text-ink-2">
+          <Search className="size-[15px] shrink-0" strokeWidth={2.1} />
+          <span className="min-w-0 flex-1 truncate">Rechercher</span>
+          <Kbd className="max-lg:hidden">⌘K</Kbd>
         </button>
-        <button onClick={() => setCommandOpen(true)} aria-label="Rechercher" className="press flex size-9 items-center justify-center rounded-lg border border-line-strong bg-surface text-ink-2 shadow-card hover:text-ink">
-          <Search className="size-4" />
+        <button onClick={() => setDialog("dm")} aria-label="Nouveau message" data-tip="Nouveau message" className={cn("press flex size-9 shrink-0 items-center justify-center rounded-[10px]", primaryClass)}>
+          <SquarePen className="size-4" strokeWidth={2.2} />
         </button>
       </div>
 
@@ -181,7 +184,7 @@ function Sidebar({ onCollapse }: { onCollapse: () => void }) {
             <Link
               key={href}
               href={href}
-              className={cn("flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors duration-150", active ? "bg-surface font-medium text-ink shadow-card" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink")}
+              className={cn("flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors duration-150", active ? "bg-surface font-medium text-ink shadow-soft ring-1 ring-line" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink")}
             >
               <Icon className={cn("size-4", active ? "text-accent" : "text-ink-3")} strokeWidth={2} />
               {label}
@@ -192,7 +195,7 @@ function Sidebar({ onCollapse }: { onCollapse: () => void }) {
         })}
       </nav>
 
-      <div className="scroll-thin -mx-1 mt-3 flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
+      <div className="scroll-thin fade-y -mx-1 mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-1 pb-4">
         <ConversationList />
         {linked.length > 0 && (
           <>
@@ -208,21 +211,17 @@ function Sidebar({ onCollapse }: { onCollapse: () => void }) {
         )}
       </div>
 
-      <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-line bg-surface/60 p-2.5">
-        <Link href="/settings" className="flex items-center gap-2 text-[12.5px]">
+      <Link href="/settings" className="group mt-1 flex items-center gap-2.5 rounded-xl border border-line bg-surface/60 p-2 text-[12.5px] shadow-soft transition-colors hover:bg-surface">
+        <span className="relative shrink-0">
           <Avatar id={me.id} name={me.name} size="sm" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium leading-tight">{me.name}</span>
-            <span className="block truncate text-[11px] leading-tight text-ink-3">{me.role === "admin" ? "Administrateur" : "Membre"}</span>
-          </span>
-          <span className="size-1.5 shrink-0 rounded-full bg-ok shadow-[0_0_0_3px_color-mix(in_oklab,var(--ok)_18%,transparent)]" aria-label="En ligne" />
-        </Link>
-        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-3">
-          <Kbd>⌘</Kbd>
-          <Kbd>K</Kbd>
-          <span>pour tout trouver</span>
-        </div>
-      </div>
+          <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-ok ring-2 ring-surface" aria-label="En ligne" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium leading-tight">{me.name}</span>
+          <span className="block truncate text-[11px] leading-tight text-ink-3">{me.role === "admin" ? "Administrateur" : "Membre"}</span>
+        </span>
+        <Settings className="size-4 shrink-0 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" />
+      </Link>
     </>
   );
 }
@@ -230,7 +229,7 @@ function Sidebar({ onCollapse }: { onCollapse: () => void }) {
 function SectionTitle({ children, onAdd, addLabel }: { children: React.ReactNode; onAdd?: () => void; addLabel?: string }) {
   return (
     <div className="mt-4 flex shrink-0 items-center justify-between px-2 pb-1.5 first:mt-1">
-      <span className="text-[11px] font-medium tracking-wide text-ink-3 uppercase">{children}</span>
+      <span className="text-[11px] font-semibold tracking-[0.06em] text-ink-3 uppercase">{children}</span>
       {onAdd && (
         <button onClick={onAdd} aria-label={addLabel} title={addLabel} className="press -mr-1 flex size-5 items-center justify-center rounded-md text-ink-3 hover:bg-ink/[0.06] hover:text-ink">
           <Plus className="size-3.5" strokeWidth={2.4} />
@@ -314,7 +313,7 @@ export function ConversationList() {
   const dms = conversations.filter((c) => c.kind === "dm");
 
   const row = (active: boolean, unread: number) =>
-    cn("flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors duration-150 max-md:h-11 max-md:text-[15px]", active ? "bg-surface font-medium text-ink shadow-card" : unread ? "font-semibold text-ink hover:bg-ink/[0.04]" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink");
+    cn("flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-colors duration-150 max-md:h-11 max-md:text-[15px]", active ? "bg-surface font-medium text-ink shadow-soft ring-1 ring-line" : unread ? "font-semibold text-ink hover:bg-ink/[0.04]" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink");
 
   return (
     <>

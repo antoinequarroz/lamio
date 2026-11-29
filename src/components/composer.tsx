@@ -7,7 +7,8 @@ import { EVERYONE } from "@/lib/mentions";
 import { useApp } from "@/lib/store";
 import type { FileInfo, Message } from "@/lib/types";
 import { api, cn, fileSize } from "@/lib/utils";
-import { Avatar, primaryClass } from "./ui";
+import { FileBadge } from "./file-badge";
+import { Avatar, Kbd, primaryClass } from "./ui";
 
 /** The "@…" being typed just before the caret, if any. */
 function mentionAt(text: string, caret: number) {
@@ -137,12 +138,12 @@ export function Composer({ conversationId, parentId, placeholder, onSent, compac
           if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
         }}
         className={cn(
-          "relative rounded-xl border bg-surface shadow-card transition-[border-color,box-shadow] duration-150 focus-within:border-accent/60 focus-within:shadow-[0_0_0_3px_var(--accent-soft)] max-md:flex max-md:flex-wrap max-md:items-end max-md:rounded-[22px] max-md:shadow-none max-md:focus-within:shadow-none",
-          dragging ? "border-accent shadow-[0_0_0_3px_var(--accent-soft)]" : "border-line-strong",
+          "group/composer relative rounded-[16px] border bg-surface shadow-card transition-[border-color,box-shadow] duration-150 focus-within:border-accent/60 focus-within:shadow-[0_0_0_4px_var(--accent-soft)] max-md:flex max-md:flex-wrap max-md:items-end max-md:rounded-[22px] max-md:shadow-none max-md:focus-within:shadow-none",
+          dragging ? "border-accent border-dashed shadow-[0_0_0_4px_var(--accent-soft)]" : "border-line-strong",
         )}
       >
         {suggestions.length > 0 && (
-          <div role="listbox" aria-label="Mentionner" className="dialog-popup absolute bottom-full left-0 z-20 mb-1.5 w-[min(320px,100%)] overflow-hidden rounded-xl border border-line-strong bg-surface p-1 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.45)]">
+          <div role="listbox" aria-label="Mentionner" className="dialog-popup absolute bottom-full left-0 z-20 mb-2 w-[min(320px,100%)] overflow-hidden rounded-[14px] border border-line-strong bg-surface p-1 shadow-pop">
             {suggestions.map((s, i) => (
               <button
                 key={s.key}
@@ -165,10 +166,12 @@ export function Composer({ conversationId, parentId, placeholder, onSent, compac
         {pending.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-3 max-md:-order-1 max-md:basis-full">
             {pending.map((p) => (
-              <span key={p.key} className={cn("flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface-2 py-1 pr-1 pl-2 text-[12px]", !p.file && "animate-pulse")}>
-                <Paperclip className="size-3.5 shrink-0 text-ink-3" />
-                <span className="truncate">{p.name}</span>
-                <span className="shrink-0 text-ink-3">{p.file ? fileSize(p.size) : "envoi…"}</span>
+              <span key={p.key} className={cn("pop-in flex max-w-full items-center gap-2 rounded-[10px] border border-line bg-surface-2 py-1 pr-1 pl-1 text-[12px]", !p.file && "animate-pulse")}>
+                <FileBadge name={p.name} size="sm" />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium leading-tight">{p.name}</span>
+                  <span className="block text-[11px] leading-tight text-ink-3">{p.file ? fileSize(p.size) : "envoi…"}</span>
+                </span>
                 <button onClick={() => setPending((list) => list.filter((x) => x.key !== p.key))} aria-label={`Retirer ${p.name}`} className="flex size-5 shrink-0 items-center justify-center rounded text-ink-3 hover:bg-ink/[0.06] hover:text-ink">
                   <X className="size-3.5" />
                 </button>
@@ -226,7 +229,15 @@ export function Composer({ conversationId, parentId, placeholder, onSent, compac
           <button onClick={() => picker.current?.click()} aria-label="Joindre un fichier" title="Joindre un fichier" className="press flex size-8 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/[0.05] hover:text-ink max-md:order-first max-md:m-[3px] max-md:size-9 max-md:rounded-full max-md:text-accent">
             <Paperclip className="size-4 max-md:size-[19px]" />
           </button>
-          {!compact && <span className="ml-auto text-[11px] text-ink-3 max-md:hidden">Entrée pour envoyer, Maj + Entrée pour aller à la ligne</span>}
+          {/* The keys, only while I am writing: an empty field stays calm. */}
+          {!compact && (
+            <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-3 opacity-0 transition-opacity duration-150 group-focus-within/composer:opacity-100 max-md:hidden">
+              <Kbd>↵</Kbd> envoyer
+              <span className="mx-1 text-line-strong">·</span>
+              <Kbd>⇧</Kbd>
+              <Kbd>↵</Kbd> à la ligne
+            </span>
+          )}
           <button onClick={send} disabled={!canSend} aria-label="Envoyer" className={cn("press ml-2 flex size-8 items-center justify-center rounded-lg disabled:pointer-events-none disabled:opacity-35 max-md:m-[5px] max-md:rounded-full", compact && "ml-auto", primaryClass)}>
             <ArrowUp className="size-4" strokeWidth={2.6} />
           </button>
