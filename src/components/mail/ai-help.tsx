@@ -168,7 +168,7 @@ export function AiPanel({ mail, onDraft, onTicket, onClose }: { mail: MailConten
       </form>
       <p className="mt-1.5 text-[11px] text-ink-3">Le brouillon s&apos;ouvre dans la fenêtre de rédaction : rien ne part sans toi. Les mails sont envoyés à Claude (Anthropic) seulement quand tu utilises l&apos;aide.</p>
 
-      {event && <EventDialog draft={event.draft} calendars={event.data.calendars} writable={event.data.writable} alfredUrl={event.data.alfredUrl} onClose={() => setEvent(null)} onSaved={() => setEvent(null)} />}
+      {event && <EventDialog draft={event.draft} calendars={event.data.calendars} writable={event.data.writable} alfredUrl={event.data.alfredUrl} video={event.data.video} onClose={() => setEvent(null)} onSaved={() => setEvent(null)} />}
     </section>
   );
 }

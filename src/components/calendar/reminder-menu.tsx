@@ -168,7 +168,7 @@ export function ReminderMenu() {
         {off ? <BellOff className="size-4" /> : <Bell className="size-4" />}
       </IconButton>
       {popover && (
-        <div ref={panel} role="dialog" aria-label="Rappels" tabIndex={-1} style={{ maxHeight: place.maxHeight }} className={cn("pop-in scroll-thin absolute top-[calc(100%+6px)] z-30 w-[272px] overflow-y-auto rounded-xl border border-line-strong bg-surface p-1.5 shadow-pop outline-none", place.left ? "left-0" : "right-0")}>
+        <div ref={panel} role="dialog" aria-label="Rappels" data-popover tabIndex={-1} style={{ maxHeight: place.maxHeight }} className={cn("pop-in scroll-thin absolute top-[calc(100%+6px)] z-30 w-[272px] overflow-y-auto rounded-xl border border-line-strong bg-surface p-1.5 shadow-pop outline-none", place.left ? "left-0" : "right-0")}>
           {content}
         </div>
       )}
