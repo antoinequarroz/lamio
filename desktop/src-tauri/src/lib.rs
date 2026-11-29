@@ -221,6 +221,12 @@ pub fn run() {
             let builder = builder
                 .inner_size(1240.0, 820.0)
                 .min_inner_size(420.0, 560.0);
+            // A window minimized or hidden for a few minutes must still ring: by default the system
+            // pauses its page, and a call or a message then waits until the window comes back
+            // (macOS 14 and later; older systems keep their behaviour).
+            #[cfg(desktop)]
+            let builder = builder
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
             // Each time a Lamio page has loaded, it gets the push token if iOS already gave one, and
             // the page of a touched notification if one waits.
             #[cfg(target_os = "ios")]

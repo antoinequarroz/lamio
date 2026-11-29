@@ -48,7 +48,8 @@ L'identifiant de l'app iPhone est `ch.postmelo.lamio` (`src-tauri/tauri.ios.conf
 Depuis la version 0.5.0, les apps savent passer un appel et ouvrir ce qu'une notification annonce.
 
 - La première fois qu'un appel démarre, le système demande l'accès à la caméra et au micro. Si tu as refusé, tu le redonnes dans Réglages Système › Confidentialité et sécurité (Appareil photo, Microphone) sur le Mac, et dans Réglages › Apps › Lamio sur l'iPhone.
-- Sur le Mac, l'icône du Dock rebondit tant qu'un appel sonne, et la fenêtre revient devant quand tu réponds depuis une notification.
+- Sur le Mac, l'icône du Dock rebondit tant qu'un appel sonne, et une notification « … t'appelle » s'affiche quand Lamio est derrière d'autres fenêtres. Cliquer sur la notification ramène Lamio devant (si la fenêtre était réduite dans le Dock, clique sur son icône) ; l'appel se prend ensuite avec « Accepter » sur sa carte.
+- Sur le Mac, une fenêtre réduite ou masquée depuis longtemps sonne quand même : l'app demande au système de ne pas mettre sa page en pause (macOS 14 ou plus récent).
 - Sur l'iPhone, le son d'un appel continue quand l'app passe à l'arrière-plan ou que l'écran se verrouille.
 - Sur l'iPhone, toucher une notification (un appel qui sonne, un événement qui commence, un mail) ouvre l'app sur la bonne page.
 
