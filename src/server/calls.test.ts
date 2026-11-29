@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerCall, callCancelled, callOver, cancelCall, missedCallAlert, settleCall, stillRings } from "./calls";
+import { answerCall, callAnswered, callCancelled, callDeclined, callOver, cancelCall, declineCall, missedCallAlert, ongoingCallAlert, settleCall, settledCallAlert, stillRings, unsettleCall } from "./calls";
 import { RING_MS } from "./db";
 
 // Each test uses its own call, at its own time: the state lives in memory for the whole run.
@@ -67,6 +67,60 @@ describe("appels qui sonnent", () => {
     expect(callOver("hhhh-hhhh-hhhh", 1, T0 + 10 * RING_MS)).toBe(false);
   });
 
+  it("une entrée qu'Alfred refuse n'est pas une réponse : l'appel sonne de nouveau pour cette personne", () => {
+    settleCall("iiii-iiii-iiii", "lea", T0);
+    settleCall("iiii-iiii-iiii", "marc", T0);
+    unsettleCall("iiii-iiii-iiii", "lea");
+    expect(stillRings("iiii-iiii-iiii", "lea", T0 + 1000)).toBe(true);
+    expect(stillRings("iiii-iiii-iiii", "marc", T0 + 1000)).toBe(false);
+    // Personne n'a répondu pour autant, et un appel dont on ne sait rien n'en est pas changé.
+    expect(callAnswered("iiii-iiii-iiii", T0 + 1000)).toBe(false);
+    unsettleCall("jjjj-jjjj-jjjj", "lea");
+    expect(stillRings("jjjj-jjjj-jjjj", "lea", T0)).toBe(true);
+    // Raccroché entre-temps : reprendre sa réponse ne le fait pas sonner.
+    settleCall("kkkk-kkkk-kkkk", "lea", T0);
+    cancelCall("kkkk-kkkk-kkkk", T0 + 500);
+    unsettleCall("kkkk-kkkk-kkkk", "lea");
+    expect(stillRings("kkkk-kkkk-kkkk", "lea", T0 + 1000)).toBe(false);
+  });
+
+  it("une entrée refusée ne défait ni la réponse ni le refus donnés entre-temps sur un autre appareil", () => {
+    // Deux demandes de la même personne : l'une est refusée après que l'autre l'a fait entrer.
+    settleCall("nnnn-nnnn-nnnn", "lea", T0);
+    answerCall("nnnn-nnnn-nnnn", "lea", T0 + 500);
+    unsettleCall("nnnn-nnnn-nnnn", "lea");
+    expect(stillRings("nnnn-nnnn-nnnn", "lea", T0 + 1000)).toBe(false);
+    settleCall("nnnn-nnnn-nnnn", "marc", T0);
+    declineCall("nnnn-nnnn-nnnn", "marc", T0 + 500);
+    unsettleCall("nnnn-nnnn-nnnn", "marc");
+    expect(stillRings("nnnn-nnnn-nnnn", "marc", T0 + 1000)).toBe(false);
+    expect(callDeclined("nnnn-nnnn-nnnn", T0 + 1000)).toEqual(["marc"]);
+  });
+
+  it("pris par quelqu'un : su tant que l'appel peut sonner, et entrer dans son propre appel ou refuser n'est pas répondre", () => {
+    expect(callAnswered("llll-llll-llll", T0)).toBe(false);
+    // Celle qui appelle entre dans son appel, quelqu'un refuse : personne n'a répondu.
+    settleCall("llll-llll-llll", "ana", T0);
+    declineCall("llll-llll-llll", "marc", T0 + 2000);
+    expect(callAnswered("llll-llll-llll", T0 + 3000)).toBe(false);
+    answerCall("llll-llll-llll", "lea", T0 + 5000);
+    expect(callAnswered("llll-llll-llll", T0 + 6000)).toBe(true);
+    expect(callAnswered("llll-llll-llll", T0 + 10 * RING_MS)).toBe(false);
+  });
+
+  it("qui a refusé : retenu pour l'écran de celui qui appelle, qui peut le demander après coup", () => {
+    expect(callDeclined("mmmm-mmmm-mmmm", T0)).toEqual([]);
+    declineCall("mmmm-mmmm-mmmm", "lea", T0);
+    declineCall("mmmm-mmmm-mmmm", "marc", T0 + 1000);
+    declineCall("mmmm-mmmm-mmmm", "lea", T0 + 2000);
+    expect(callDeclined("mmmm-mmmm-mmmm", T0 + 3000)).toEqual(["lea", "marc"]);
+    // Refuser, c'est aussi ne plus l'entendre sonner ; répondre n'est pas refuser.
+    expect(stillRings("mmmm-mmmm-mmmm", "lea", T0 + 3000)).toBe(false);
+    answerCall("mmmm-mmmm-mmmm", "noe", T0 + 3000);
+    expect(callDeclined("mmmm-mmmm-mmmm", T0 + 4000)).toEqual(["lea", "marc"]);
+    expect(callDeclined("mmmm-mmmm-mmmm", T0 + 10 * RING_MS)).toEqual([]);
+  });
+
   it("« Appel manqué » remplace la notification de l'appel, sans son, et ouvre la conversation", () => {
     expect(missedCallAlert("abcd-efgh-2345", "c1", "Antoine Quarroz")).toEqual({
       id: "call-abcd-efgh-2345",
@@ -77,5 +131,30 @@ describe("appels qui sonnent", () => {
       quiet: true,
     });
     expect(missedCallAlert("abcd-efgh-2345", "c1", "Léa Fournier").title).toBe("Appel manqué de Léa Fournier");
+  });
+
+  it("« Appel en cours » quand d'autres ont répondu et se parlent encore : même identifiant, sans son, le prénom et le canal", () => {
+    expect(ongoingCallAlert("abcd-efgh-2345", "c1", "Antoine Quarroz", "#clients")).toEqual({
+      id: "call-abcd-efgh-2345",
+      title: "Appel en cours",
+      body: "Antoine est en appel dans #clients. Touche pour rejoindre.",
+      url: "/c/c1",
+      thread: "call",
+      quiet: true,
+    });
+    // Sans nom de canal à donner, c'est « dans Lamio », comme le dit la notification de l'appel.
+    expect(ongoingCallAlert("abcd-efgh-2345", "c1", " Léa ", null).body).toBe("Léa est en appel dans Lamio. Touche pour rejoindre.");
+  });
+
+  it("répondu ou refusé sur un autre appareil : « … t'appelle » laisse la place à ce qu'il est advenu de l'appel", () => {
+    expect(settledCallAlert("abcd-efgh-2345", "c1", "Antoine Quarroz", "answered")).toEqual({
+      id: "call-abcd-efgh-2345",
+      title: "Appel d'Antoine Quarroz",
+      body: "Tu as répondu.",
+      url: "/c/c1",
+      thread: "call",
+      quiet: true,
+    });
+    expect(settledCallAlert("abcd-efgh-2345", "c1", "Léa Fournier", "declined")).toMatchObject({ title: "Appel de Léa Fournier", body: "Tu as refusé cet appel.", quiet: true });
   });
 });
