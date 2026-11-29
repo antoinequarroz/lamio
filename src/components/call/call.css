@@ -139,14 +139,35 @@
   transform: scaleX(-1);
 }
 
-/* A toast must never sit on the buttons of a call. On a phone toasts come from the bottom, where the
-   call's bar is, and where "Refuser" and "Accepter" are while a call rings: they move above them. */
+/* A toast must never sit on what a call needs to be touched or read. The app's toasts come at the
+   top of a phone and at the bottom right of a computer (the Toaster of app-shell.tsx): here they
+   step aside for the call screens. The later rule wins when two of them are on screen. */
 @media (max-width: 767px) {
-  body:has([data-call="large"]) [data-sonner-toaster][data-y-position="bottom"] {
-    bottom: calc(env(safe-area-inset-bottom) + 96px) !important;
+  /* The large call: below its header (the name, the clock, "Réduire"). */
+  body:has([data-call="large"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 52px) !important;
   }
-  body:has([data-call="ringing"]) [data-sonner-toaster][data-y-position="bottom"] {
-    bottom: calc(env(safe-area-inset-bottom) + 210px) !important;
+  /* A second call that rings over it: below its card. */
+  body:has([data-call="banner"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 104px) !important;
+  }
+  /* "Activer le son", under the header of the large call. */
+  body:has([data-call-sound]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 108px) !important;
+  }
+  /* The reduced call in a top corner: below it, wherever the keyboard pushed it (see useCorner). */
+  body:has([data-call="small"][data-corner^="t"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 242px + var(--vv-top, 0px)) !important;
+  }
+  /* A call that rings takes the whole screen: below who calls, far above "Refuser" and "Accepter". */
+  body:has([data-call="ringing"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 316px) !important;
+  }
+}
+@media (min-width: 768px) {
+  /* The reduced call in the bottom right corner, where the toasts come: they go above it. */
+  body:has([data-call="small"][data-corner="br"]) [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] {
+    bottom: calc(env(safe-area-inset-bottom) + 318px) !important;
   }
 }
 
