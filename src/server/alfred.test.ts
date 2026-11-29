@@ -188,6 +188,12 @@ describe("Alfred : entrer dans une salle depuis l'écran d'appel de Lamio", () =
     // Salle pleine : le nombre de places est un réglage d'Alfred, Lamio ne le répète pas.
     const full = fakeFetch({ ...PASS, "POST /api/public/video/rooms/abcd-efgh-2345/join": { status: 409, body: { error: "Cette visio est complète (4 participants au plus).", code: "full" } } });
     await expect(callEntry("abcd-efgh-2345", lea("u5"), full.fetcher, ENV)).rejects.toMatchObject({ status: 409, message: "Cet appel est complet. Réessaie quand quelqu'un l'aura quitté." });
+    // Son serveur de visio est en panne : la porte le dit à un visiteur (« Réessayez… »), Lamio le dit à sa façon, en tutoyant.
+    const engineDown = fakeFetch({ ...PASS, "POST /api/public/video/rooms/abcd-efgh-2345/join": { status: 503, body: { error: "Le serveur de visio ne répond pas. Réessayez dans un instant.", code: "server_unavailable" } } });
+    await expect(callEntry("abcd-efgh-2345", lea("u9"), engineDown.fetcher, ENV)).rejects.toMatchObject({ status: 503, message: "Le serveur de visio ne répond pas. Réessaie dans un instant." });
+    // Un autre 503 (la visio coupée dans Alfred) garde ses mots et son statut.
+    const off = fakeFetch({ ...PASS, "POST /api/public/video/rooms/abcd-efgh-2345/join": { status: 503, body: { error: "La visio n'est pas disponible pour le moment.", code: "unavailable" } } });
+    await expect(callEntry("abcd-efgh-2345", lea("u10"), off.fetcher, ENV)).rejects.toMatchObject({ status: 503, message: "La visio n'est pas disponible pour le moment." });
     const down = fakeFetch(PASS);
     await expect(callEntry("abcd-efgh-2345", lea("u6"), down.fetcher, ENV)).rejects.toMatchObject({ status: 502, message: "Alfred ne répond pas pour l'instant" });
     for (const [i, body] of [{ url: "https://visio.exemple.ch", token: JWT }, { url: "wss://visio.exemple.ch", token: "pas un jeton" }, { url: "wss://", token: JWT }, { waiting: true }].entries()) {

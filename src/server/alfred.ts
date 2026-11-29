@@ -281,7 +281,7 @@ function forgetPass(key: string, page: Promise<string>) {
 /** What Lamio's call screen needs to enter the room itself: the video server and a short-lived entry token. */
 export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
 
-/** Alfred's refusals at the door of a room, said as they are: unknown, ended or closed, video switched off or down. */
+/** Alfred's refusals at the door of a room, said as they are: unknown, ended or closed, video switched off. */
 const ENTRY_REFUSALS = [403, 404, 410, 503];
 
 /**
@@ -305,11 +305,13 @@ async function tradePass(slug: string, page: string, fetcher: Fetcher, env: Reco
   } catch {
     throw new AlfredError("Alfred ne répond pas pour l'instant", 502);
   }
-  const data = (await res.json().catch(() => null)) as { url?: unknown; token?: unknown; quality?: unknown; error?: unknown; waiting?: unknown } | null;
+  const data = (await res.json().catch(() => null)) as { url?: unknown; token?: unknown; quality?: unknown; error?: unknown; code?: unknown; waiting?: unknown } | null;
   // Alfred counts the entries by address, and every entry of Lamio comes from Lamio's server: said in Lamio's own words.
   if (res.status === 429) throw new AlfredError("Trop d'entrées dans des appels en peu de temps. Réessaie dans quelques minutes.", 429);
   // How many seats a room has is Alfred's setting, which Lamio does not know: no number here.
   if (res.status === 409) throw new AlfredError("Cet appel est complet. Réessaie quand quelqu'un l'aura quitté.", 409);
+  // Its video server is down: the door says so to a visitor ("Réessayez…"). The same sentence, the way Lamio speaks to its people.
+  if (res.status === 503 && data?.code === "server_unavailable") throw new AlfredError("Le serveur de visio ne répond pas. Réessaie dans un instant.", 503);
   if (res.status === 400 || (res.ok && data?.waiting === true)) return null;
   if (!res.ok) throw new AlfredError(typeof data?.error === "string" ? data.error : `Alfred a répondu ${res.status}`, ENTRY_REFUSALS.includes(res.status) ? res.status : 502);
   if (!data || typeof data.url !== "string" || !/^wss?:\/\/[^\s/]+/.test(data.url) || typeof data.token !== "string" || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(data.token)) throw new AlfredError("Réponse d'Alfred illisible", 502);
