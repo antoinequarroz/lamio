@@ -88,22 +88,31 @@ export function shift(view: CalendarView, anchor: Date, step: -1 | 1) {
   return addMonths(anchor, step);
 }
 
-/** "23 – 29 novembre 2026", "30 nov. – 6 déc. 2026", "28 déc. 2026 – 3 janv. 2027". */
-function rangeTitle(a: Date, b: Date) {
-  if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()) return `${a.getDate()} – ${b.toLocaleDateString("fr-CH", { day: "numeric", month: "long", year: "numeric" })}`;
-  if (a.getFullYear() === b.getFullYear()) return `${a.toLocaleDateString("fr-CH", { day: "numeric", month: "short" })} – ${b.toLocaleDateString("fr-CH", { day: "numeric", month: "short", year: "numeric" })}`;
-  return `${a.toLocaleDateString("fr-CH", { day: "numeric", month: "short", year: "numeric" })} – ${b.toLocaleDateString("fr-CH", { day: "numeric", month: "short", year: "numeric" })}`;
+/** "mercredi 2 décembre 2026": a day in words. fr-CH puts a comma after the weekday when the year follows, and none without it; the interface says it one way, without. `year` false leaves the year out, `short` shortens the words ("mer. 2 déc. 2026"). */
+export function dayTitle(day: Date, { year = true, short = false }: { year?: boolean; short?: boolean } = {}) {
+  const length = short ? "short" : "long";
+  return `${day.toLocaleDateString("fr-CH", { weekday: length })} ${day.toLocaleDateString("fr-CH", { day: "numeric", month: length, year: year ? "numeric" : undefined })}`;
 }
 
-/** Title of the page: "novembre 2026", "23 – 29 novembre 2026", "mercredi 25 novembre 2026". */
-export function viewTitle(view: CalendarView, anchor: Date) {
-  if (view === "month") return anchor.toLocaleDateString("fr-CH", { month: "long", year: "numeric" });
-  if (view === "day") return anchor.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+/** "23 – 29 novembre 2026", "30 nov. – 6 déc. 2026", "28 déc. 2026 – 3 janv. 2027". `short`: "23 – 29 nov. 2026", "28 déc. – 3 janv. 2027". */
+function rangeTitle(a: Date, b: Date, short: boolean) {
+  const end = b.toLocaleDateString("fr-CH", { day: "numeric", month: "short", year: "numeric" });
+  if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()) return `${a.getDate()} – ${short ? end : b.toLocaleDateString("fr-CH", { day: "numeric", month: "long", year: "numeric" })}`;
+  return `${a.toLocaleDateString("fr-CH", { day: "numeric", month: "short", year: short || a.getFullYear() === b.getFullYear() ? undefined : "numeric" })} – ${end}`;
+}
+
+/**
+ * Title of the page: "novembre 2026", "23 – 29 novembre 2026", "mercredi 25 novembre 2026".
+ * `short`: the same in fewer letters, for a narrow window ("nov. 2026", "23 – 29 nov. 2026", "mer. 25 nov. 2026").
+ */
+export function viewTitle(view: CalendarView, anchor: Date, short = false) {
+  if (view === "month") return anchor.toLocaleDateString("fr-CH", { month: short ? "short" : "long", year: "numeric" });
+  if (view === "day") return dayTitle(anchor, { short });
   const days = viewDays(view, anchor);
-  return rangeTitle(days[0], days[days.length - 1]);
+  return rangeTitle(days[0], days[days.length - 1], short);
 }
 
-/** Whether an event takes place (in part) on this day. */
+/** Whether an event takes place (in part) on this day. One that ends at midnight is not on the day that begins then, except when it has no length: it is on the day it starts. */
 export function onDay(e: CalendarEvent, day: Date) {
   if (e.allDay) {
     const key = dayKey(day);
@@ -111,7 +120,8 @@ export function onDay(e: CalendarEvent, day: Date) {
   }
   const from = startOfDay(day).getTime();
   const to = addDays(startOfDay(day), 1).getTime();
-  return Date.parse(e.start) < to && Date.parse(e.end) > from;
+  const start = Date.parse(e.start);
+  return start < to && (Date.parse(e.end) > from || start >= from);
 }
 
 /** Sorted the way a day lists them: all-day first, then by start, the longest first. */
@@ -128,7 +138,8 @@ export function isPast(e: CalendarEvent, now: Date) {
   return e.allDay ? e.end <= dayKey(now) : Date.parse(e.end) <= now.getTime();
 }
 
-export type Placed = { event: CalendarEvent; top: number; height: number; column: number; columns: number };
+/** `cluster`: which group of overlapping events of the day it belongs to (they share the width; `columns` is how many stand side by side in it). */
+export type Placed = { event: CalendarEvent; top: number; height: number; column: number; columns: number; cluster: number };
 
 /** Shortest block drawn, in minutes, so a ten-minute event stays readable. */
 export const MIN_BLOCK_MIN = 20;
@@ -150,15 +161,20 @@ export function layoutDay(events: CalendarEvent[], day: Date): Placed[] {
       const top = start.getTime() <= from ? 0 : clock(start);
       const bottom = end.getTime() >= to ? 24 * 60 : clock(end);
       const height = Math.max(bottom - top, MIN_BLOCK_MIN);
-      return { event, top: Math.min(top, 24 * 60 - MIN_BLOCK_MIN), height, column: 0, columns: 1 };
+      return { event, top: Math.min(top, 24 * 60 - MIN_BLOCK_MIN), height, column: 0, columns: 1, cluster: 0 };
     })
     .sort((a, b) => a.top - b.top || b.height - a.height);
 
   let cluster: Placed[] = [];
   let clusterEnd = -1;
   let ends: number[] = [];
+  let clusters = 0;
   const close = () => {
-    for (const p of cluster) p.columns = ends.length;
+    for (const p of cluster) {
+      p.columns = ends.length;
+      p.cluster = clusters;
+    }
+    if (cluster.length) clusters++;
     cluster = [];
     ends = [];
   };
@@ -266,7 +282,7 @@ export function nearDay(day: Date, today: Date) {
 
 /** A day's header in the list: "Aujourd'hui · lundi 30 novembre", "mardi 1 décembre" (with the year when it is another one). */
 export function agendaTitle(day: Date, today: Date) {
-  const date = day.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: day.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  const date = dayTitle(day, { year: day.getFullYear() !== today.getFullYear() });
   const near = nearDay(day, today);
   return near === "Aujourd'hui" || near === "Demain" ? `${near} · ${date}` : date;
 }
@@ -291,7 +307,7 @@ export const startDay = (e: CalendarEvent) => (e.allDay ? (parseDay(e.start) ?? 
 
 /** What a screen reader says for an event in a grid: "Dentiste, jeudi 3 décembre, 12:00 – 13:00". */
 export function eventLabel(e: CalendarEvent) {
-  return `${e.title}, ${startDay(e).toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })}, ${timeLabel(e)}`;
+  return `${e.title}, ${dayTitle(startDay(e), { year: false })}, ${timeLabel(e)}`;
 }
 
 /** A link to one of Alfred's video rooms, as Alfred writes it in an event ("…/v/abcd-efgh-ijkl"). */
@@ -354,6 +370,23 @@ export function joinRoom(shown: { location: string; description: string; room: s
   if (!plain.location.trim()) return { location: shown.room, description: plain.description };
   const notes = plain.description.replace(/\s+$/, "");
   return { location: plain.location, description: notes ? `${notes}\nVisio : ${shown.room}` : `Visio : ${shown.room}` };
+}
+
+/**
+ * The notes of an appointment taken online, without the lines that only repeat who booked it
+ * ("Nom : Camille Rey", "E-mail : …", "Téléphone : …", as Alfred writes them): the details show the
+ * person in a block of their own. Whatever else the notes say stays ("Message : …").
+ */
+export function bookingNotes(description: string, booking: { name: string; email: string; phone: string } | undefined) {
+  if (!booking) return description;
+  const flat = (v: string) => v.replace(/\s+/g, " ").trim().toLowerCase();
+  const said = new Set([booking.name, booking.email, booking.phone].map(flat).filter(Boolean));
+  const lines = description.split("\n");
+  const kept = lines.filter((line) => {
+    const m = /^[^:\n]{1,24}:(.*)$/.exec(line);
+    return !(m && said.has(flat(m[1])));
+  });
+  return kept.length === lines.length ? description : kept.join("\n").trim();
 }
 
 /** A place in a few words for a block of the grid: the site's name when the place is only a link. */
