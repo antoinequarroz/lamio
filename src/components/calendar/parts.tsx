@@ -133,12 +133,15 @@ export function Popover({ anchor, label, onClose, restore, under, className, chi
     };
   }, []);
 
+  // Once it is placed (it cannot take the focus before: it is still hidden).
+  const placed = !!at;
   useEffect(() => {
+    if (!placed) return;
     ref.current?.focus({ preventScroll: true });
     return () => {
       if (restore?.isConnected) restore.focus({ preventScroll: true });
     };
-  }, [restore]);
+  }, [placed, restore]);
 
   return createPortal(
     <div
@@ -146,7 +149,7 @@ export function Popover({ anchor, label, onClose, restore, under, className, chi
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className={cn("pop-in scroll-thin fixed z-40 max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl border border-line-strong bg-surface shadow-pop outline-none", className)}
+      className={cn("pop-in scroll-thin fixed z-40 max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl border border-line-strong bg-surface shadow-pop outline-none!", className)}
       style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}
     >
       {children}

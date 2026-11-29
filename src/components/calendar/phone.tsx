@@ -84,7 +84,7 @@ export function WeekStrip({ anchor, now, events, onPick }: { anchor: Date; now: 
             const isToday = sameDay(d, now);
             const chosen = offset === 0 && sameDay(d, anchor);
             return (
-              <button key={dayKey(d)} onClick={() => onPick(d)} aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })} aria-pressed={chosen} aria-current={isToday ? "date" : undefined} className="flex flex-col items-center gap-[3px] pt-1 pb-[7px] outline-none">
+              <button key={dayKey(d)} onClick={() => onPick(d)} aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })} aria-pressed={chosen} aria-current={isToday ? "date" : undefined} className="flex flex-col items-center gap-[3px] rounded-xl pt-1 pb-[7px]">
                 <span className={cn("text-[11px] leading-none font-medium", isToday ? "text-accent" : i > 4 ? "text-ink-3/80" : "text-ink-3")}>{INITIALS[i]}</span>
                 <span className={cn("tabular flex size-[38px] items-center justify-center rounded-full text-[17px] leading-none transition-colors duration-150", chosen ? (isToday ? "bg-accent font-semibold text-accent-ink" : "bg-ink font-semibold text-surface") : isToday ? "font-semibold text-accent" : "text-ink")}>{d.getDate()}</span>
                 <span className={cn("size-1 rounded-full", events.some((e) => happensOn(e, d)) ? (isToday ? "bg-accent" : "bg-ink-3") : "bg-transparent")} aria-hidden />
@@ -130,7 +130,7 @@ export function PhoneMonth({ anchor, now, events, calendars, onPick }: { anchor:
                 const other = d.getMonth() !== month.getMonth();
                 const those = offset === 0 ? events.filter((e) => happensOn(e, d)).slice(0, 3) : [];
                 return (
-                  <button key={dayKey(d)} onClick={() => onPick(d)} aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })} aria-pressed={chosen} aria-current={isToday ? "date" : undefined} className="flex h-[46px] flex-col items-center gap-[3px] pt-[3px] outline-none">
+                  <button key={dayKey(d)} onClick={() => onPick(d)} aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })} aria-pressed={chosen} aria-current={isToday ? "date" : undefined} className="flex h-[46px] flex-col items-center gap-[3px] rounded-xl pt-[3px]">
                     <span className={cn("tabular flex size-8 items-center justify-center rounded-full text-[16px] leading-none transition-colors duration-150", chosen ? (isToday ? "bg-accent font-semibold text-accent-ink" : "bg-ink font-semibold text-surface") : isToday ? "font-semibold text-accent" : other ? "text-ink-3/60" : "text-ink")}>{d.getDate()}</span>
                     <span className={cn("flex h-[5px] items-center gap-[3px]", other && "opacity-45")} aria-hidden>
                       {those.map((e) => (

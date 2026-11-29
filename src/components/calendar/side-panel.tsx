@@ -76,7 +76,7 @@ export function MiniMonth({ anchor, view, now, known, read, onPick }: { anchor: 
               aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
               aria-current={isToday ? "date" : undefined}
               aria-pressed={chosen || undefined}
-              className={cn("group relative flex h-8 items-start justify-center pt-px outline-none", inWeek && "bg-ink/[0.06]", inWeek && i % 7 === 0 && "rounded-l-full", inWeek && i % 7 === 6 && "rounded-r-full")}
+              className={cn("group relative flex h-8 items-start justify-center pt-px outline-none!", inWeek && "bg-ink/[0.06]", inWeek && i % 7 === 0 && "rounded-l-full", inWeek && i % 7 === 6 && "rounded-r-full")}
             >
               <span
                 className={cn(
@@ -116,7 +116,7 @@ export function Upcoming({ days, calendars, now, alfredUrl, onOpen }: { days: Ag
         <div key={day.getTime()}>
           <p className={cn("px-2 pb-0.5 text-[11.5px] font-medium first-letter:uppercase", sameDay(day, now) ? "text-accent" : "text-ink-2")}>{nearDay(day, now)}</p>
           {events.map((e) => (
-            <button key={e.key} onClick={(ev) => onOpen(e, ev.currentTarget)} aria-label={eventLabel(e)} className="flex h-[30px] w-full items-center gap-2 rounded-lg pr-2 pl-2 text-left text-[13px] outline-none hover:bg-ink/[0.045] focus-visible:ring-2 focus-visible:ring-[var(--ring)]" style={tinted(colorOf(calendars, e))}>
+            <button key={e.key} onClick={(ev) => onOpen(e, ev.currentTarget)} aria-label={eventLabel(e)} className="flex h-[30px] w-full items-center gap-2 rounded-lg pr-2 pl-2 text-left text-[13px] hover:bg-ink/[0.045]" style={tinted(colorOf(calendars, e))}>
               <span className="h-[18px] w-[3px] shrink-0 rounded-full bg-[var(--c)]" />
               <span className="min-w-0 flex-1 truncate">{e.title}</span>
               {whereOf(e, alfredUrl).visio && <Video className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} aria-label="Visio" />}

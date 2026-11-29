@@ -127,7 +127,7 @@ function Week({ week, first, anchor, events, calendars, now, lines, onOpen, onDa
                 data-event={b.event.key}
                 aria-label={eventLabel(b.event)}
                 onClick={(e) => onOpen(b.event, e.currentTarget)}
-                className={cn("absolute flex h-5 items-center gap-1.5 rounded-md px-1.5 text-left text-[11.5px] outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)]", past && "opacity-55")}
+                className={cn("absolute flex h-5 items-center gap-1.5 rounded-md px-1.5 text-left text-[11.5px] hover:bg-ink/[0.06]", past && "opacity-55")}
                 style={{ ...tinted(color), top: HEAD_PX + b.lane * LINE_PX, left: `calc(${(b.column / 7) * 100}% + 3px)`, width: `calc(${100 / 7}% - 6px)` }}
               >
                 <span className="size-[7px] shrink-0 rounded-full bg-[var(--c)]" />

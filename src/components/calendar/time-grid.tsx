@@ -33,14 +33,15 @@ type Props = {
   onDay: (d: Date) => void;
   /** A click on an empty slot: the form opens on an hour there, or on the whole day. */
   onCreate: (start: Date, allDay?: boolean) => void;
-  /** A drag on empty space: an event of that length. */
+  /** A drag on empty space: an event of that length. `drawColor`: the colour it will have (its calendar's). */
   onDraw: (start: Date, end: Date) => void;
+  drawColor?: string;
   onMove: (e: CalendarEvent, start: Date) => void;
   onResize: (e: CalendarEvent, end: Date) => void;
 };
 
 /** The hours of one day or of a week, with the all-day events in a row of bars above. */
-export function TimeGrid({ days, events, calendars, now, canWrite, alfredUrl, phone, onOpen, onDay, onCreate, onDraw, onMove, onResize }: Props) {
+export function TimeGrid({ days, events, calendars, now, canWrite, alfredUrl, phone, onOpen, onDay, onCreate, onDraw, drawColor = "var(--accent)", onMove, onResize }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -235,7 +236,7 @@ export function TimeGrid({ days, events, calendars, now, canWrite, alfredUrl, ph
               const isToday = sameDay(d, now);
               const weekend = d.getDay() === 0 || d.getDay() === 6;
               return (
-                <div key={dayKey(d)} onPointerDown={(e) => startDraw(e, i)} onClick={(e) => clickEmpty(e, i)} className={cn("cal-hours relative border-l border-line", isToday ? "bg-accent/[0.045]" : weekend && !single && "bg-ink/[0.018]")}>
+                <div key={dayKey(d)} data-day={dayKey(d)} onPointerDown={(e) => startDraw(e, i)} onClick={(e) => clickEmpty(e, i)} className={cn("cal-hours relative border-l border-line", isToday ? "bg-accent/[0.045]" : weekend && !single && "bg-ink/[0.018]")}>
                   <div className="pointer-events-none absolute inset-y-0 right-2.5 left-0 max-md:right-1.5">
                     {placed[i].map((p) => {
                       const live = drag?.kind === "resize" && drag.key === p.event.key && drag.dayIndex === i ? drag.height : p.height;
@@ -247,7 +248,7 @@ export function TimeGrid({ days, events, calendars, now, canWrite, alfredUrl, ph
                           aria-label={eventLabel(p.event)}
                           onPointerDown={(e) => startMove(e, p, i)}
                           onClick={(e) => !skipClick.current && onOpen(p.event, e.currentTarget)}
-                          className={cn("cal-tint @container pointer-events-auto absolute overflow-hidden rounded-[7px] text-left outline-none transition-opacity duration-150 focus-visible:ring-2 focus-visible:ring-[var(--ring)]", isPast(p.event, now) && "opacity-60", drag?.kind === "move" && drag.key === p.event.key && "opacity-30")}
+                          className={cn("cal-tint @container pointer-events-auto absolute overflow-hidden rounded-[7px] text-left transition-opacity duration-150", isPast(p.event, now) && "opacity-60", drag?.kind === "move" && drag.key === p.event.key && "opacity-30")}
                           style={{ ...tinted(colorOf(calendars, p.event)), top: px(p.top) + 1, height: px(live) - 2, left: `calc(${(p.column / p.columns) * 100}% + 2px)`, width: `calc(${100 / p.columns}% - 3px)` }}
                         >
                           <BlockText event={p.event} height={px(live) - 2} alfredUrl={alfredUrl} end={live === p.height ? undefined : clockText(p.top + live)} />
@@ -256,7 +257,7 @@ export function TimeGrid({ days, events, calendars, now, canWrite, alfredUrl, ph
                       );
                     })}
                     {drag && drag.kind !== "resize" && drag.dayIndex === i && (
-                      <div className="cal-tint cal-ghost absolute right-0 left-0.5 z-20 overflow-hidden rounded-[7px]" style={{ ...tinted(dragged ? colorOf(calendars, dragged.event) : "var(--accent)"), top: px(Math.max(drag.top, 0)) + 1, height: px(Math.max(Math.min(drag.top + drag.height, 24 * 60) - Math.max(drag.top, 0), MIN_BLOCK_MIN)) - 2 }}>
+                      <div className="cal-tint cal-ghost absolute right-0 left-0.5 z-20 overflow-hidden rounded-[7px]" style={{ ...tinted(dragged ? colorOf(calendars, dragged.event) : drawColor), top: px(Math.max(drag.top, 0)) + 1, height: px(Math.max(Math.min(drag.top + drag.height, 24 * 60) - Math.max(drag.top, 0), MIN_BLOCK_MIN)) - 2 }}>
                         <span className="absolute inset-y-0 left-0 w-[3px] bg-[var(--c)]" />
                         <span className="block truncate pt-[3px] pr-1 pl-2 text-[12px] leading-[1.25] font-medium text-ink">{dragged ? dragged.event.title : "Nouvel événement"}</span>
                         <span className="tabular block truncate pr-1 pl-2 text-[11px] leading-[1.3] text-ink-2">
@@ -324,14 +325,16 @@ function BlockText({ event, height, alfredUrl, end }: { event: CalendarEvent; he
 
 /**
  * The all-day events of the days shown: bars that span the days they cover, in lanes. Beyond three
- * lanes a "+ n" under the day opens it. An empty spot creates an all-day event that day.
+ * lanes a "+ n" under the day opens it, and a day alone shows them all (that is where "+ n" leads).
+ * An empty spot creates an all-day event that day.
  */
 function AllDayRow({ days, events, calendars, now, canWrite, onOpen, onDay, onCreate }: { days: Date[]; events: CalendarEvent[]; calendars: CalendarLookup; now: Date; canWrite: boolean; onOpen: OpenEvent; onDay: (d: Date) => void; onCreate: (d: Date) => void }) {
   const bars = layoutBars(events, days);
   const lanes = bars.reduce((n, b) => Math.max(n, b.lane + 1), 0);
-  const more = days.map((_, i) => bars.filter((b) => b.lane >= ALL_DAY_LANES && b.column <= i && i < b.column + b.span).length);
-  const rows = Math.min(lanes, ALL_DAY_LANES) + (more.some((n) => n > 0) ? 1 : 0);
   const n = days.length;
+  const shown = n === 1 ? lanes : ALL_DAY_LANES;
+  const more = days.map((_, i) => bars.filter((b) => b.lane >= shown && b.column <= i && i < b.column + b.span).length);
+  const rows = Math.min(lanes, shown) + (more.some((n) => n > 0) ? 1 : 0);
   return (
     <div className="relative" style={{ height: rows ? rows * LANE_PX + 5 : 8 }}>
       <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
@@ -339,14 +342,14 @@ function AllDayRow({ days, events, calendars, now, canWrite, onOpen, onDay, onCr
           <div key={dayKey(d)} className="relative border-l border-line">
             {canWrite && <button onClick={() => onCreate(d)} aria-label={`Nouvel événement sur toute la journée du ${d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })}`} className="absolute inset-0 hover:bg-ink/[0.035]" />}
             {more[i] > 0 && (
-              <button onClick={() => onDay(d)} className="tabular absolute inset-x-1 rounded-md px-1.5 text-left text-[11.5px] font-medium text-ink-2 hover:bg-ink/[0.06] hover:text-ink" style={{ top: ALL_DAY_LANES * LANE_PX + 1, height: LANE_PX - 2 }} aria-label={`${more[i]} de plus, voir la journée`}>
+              <button onClick={() => onDay(d)} className="tabular absolute inset-x-1 rounded-md px-1.5 text-left text-[11.5px] font-medium text-ink-2 hover:bg-ink/[0.06] hover:text-ink" style={{ top: shown * LANE_PX + 1, height: LANE_PX - 2 }} aria-label={`${more[i]} de plus, voir la journée`}>
                 + {more[i]}
               </button>
             )}
           </div>
         ))}
       </div>
-      {bars.filter((b) => b.lane < ALL_DAY_LANES).map((b) => (
+      {bars.filter((b) => b.lane < shown).map((b) => (
         <BarChip key={b.event.key} bar={b} columns={n} top={b.lane * LANE_PX + 1} color={colorOf(calendars, b.event)} past={isPast(b.event, now)} onOpen={onOpen} />
       ))}
     </div>
@@ -365,7 +368,7 @@ export function BarChip({ bar, columns, top, color, past, onOpen, from = bar.col
       data-event={bar.event.key}
       aria-label={eventLabel(bar.event)}
       onClick={(e) => onOpen(bar.event, e.currentTarget)}
-      className={cn("cal-tint absolute flex h-5 items-center overflow-hidden text-left text-[11.5px] font-medium text-ink outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]", cutStart ? "rounded-l-none" : "rounded-l-[6px]", cutEnd ? "rounded-r-none" : "rounded-r-[6px]", past && "opacity-55")}
+      className={cn("cal-tint absolute flex h-5 items-center overflow-hidden text-left text-[11.5px] font-medium text-ink", cutStart ? "rounded-l-none" : "rounded-l-[6px]", cutEnd ? "rounded-r-none" : "rounded-r-[6px]", past && "opacity-55")}
       style={{ ...tinted(color), top, left: `calc(${(from / columns) * 100}% + ${cutStart ? 0 : 3}px)`, width: `calc(${(span / columns) * 100}% - ${(cutStart ? 0 : 3) + (cutEnd ? 0 : 3)}px)` }}
     >
       {!cutStart && <span className="absolute inset-y-0 left-0 w-[3px] bg-[var(--c)]" />}

@@ -76,7 +76,7 @@ export function Agenda({ from, days, events, calendars, now, alfredUrl, onOpen, 
                   data-event={e.key}
                   aria-label={eventLabel(e)}
                   onClick={(ev) => onOpen(e, ev.currentTarget)}
-                  className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left outline-none hover:bg-ink/[0.04] focus-visible:ring-2 focus-visible:ring-[var(--ring)] max-md:min-h-[58px] max-md:gap-3 max-md:py-2 max-md:active:bg-ink/[0.05]", isPast(e, now) && "opacity-55")}
+                  className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-ink/[0.04] max-md:min-h-[58px] max-md:gap-3 max-md:py-2 max-md:active:bg-ink/[0.05]", isPast(e, now) && "opacity-55")}
                   style={tinted(colorOf(calendars, e))}
                 >
                   <span className="tabular w-[92px] shrink-0 text-[12.5px] text-ink-2 max-md:flex max-md:w-[50px] max-md:flex-col max-md:text-[13.5px] max-md:leading-tight">

@@ -20,7 +20,8 @@ export function CalendarSkeleton({ view, phone }: { view: CalendarView; phone?: 
   if (view === "list" || (phone && view === "month")) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-hidden px-5 pt-4 max-md:px-3" aria-hidden>
-        {[3, 2, 3].map((rows, g) => (
+        {/* Under the month of a phone there is one day only. */}
+        {(view === "month" ? [3] : [3, 2, 3]).map((rows, g) => (
           <div key={g} className="flex flex-col gap-3">
             <Skeleton className="h-6 w-44 !rounded-full" />
             {Array.from({ length: rows }, (_, i) => (

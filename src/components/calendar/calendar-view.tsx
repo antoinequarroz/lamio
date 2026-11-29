@@ -163,6 +163,8 @@ export function CalendarView() {
   const events = useMemo(() => (data?.events ?? []).filter((e) => !hiddenIds.has(e.calendarId)).sort(byStart), [data, hiddenIds]);
   const writableCalendars = calendars.filter((c) => !c.readOnly);
   const canWrite = !!data?.writable && writableCalendars.length > 0;
+  /** Where a new event goes unless the form says otherwise: the first calendar that shows and can be written. */
+  const newCalendar = writableCalendars.find((c) => !hiddenIds.has(c.id)) ?? writableCalendars[0];
   const alfredUrl = data?.alfredUrl ?? "";
   const known = useMemo(() => (loaded?.key === rangeKey ? { start: new Date(rangeKey.split("/")[0]), end: new Date(rangeKey.split("/")[1]), events } : null), [loaded, rangeKey, events]);
   const next = useMemo(() => (soon ? upcoming(soon.filter((e) => !hiddenIds.has(e.calendarId)), now) : null), [soon, hiddenIds, now]);
@@ -204,11 +206,10 @@ export function CalendarView() {
   const create = useCallback(
     (start: Date, allDay = false) => {
       if (!canWrite) return;
-      const calendarId = (writableCalendars.find((c) => !hiddenIds.has(c.id)) ?? writableCalendars[0]).id;
       setDetails(null);
-      setDraft({ mode: "new", start, end: allDay ? addDays(start, 1) : new Date(start.getTime() + 3_600_000), allDay, calendarId });
+      setDraft({ mode: "new", start, end: allDay ? addDays(start, 1) : new Date(start.getTime() + 3_600_000), allDay, calendarId: newCalendar.id });
     },
-    [canWrite, writableCalendars, hiddenIds],
+    [canWrite, newCalendar],
   );
 
   const open = useCallback((event: CalendarEvent, from?: HTMLElement | null) => {
@@ -242,7 +243,7 @@ export function CalendarView() {
   /** An event drawn in the grid: it is there at once, saved, and its form opens for its title. */
   const draw = async (start: Date, end: Date) => {
     if (!canWrite) return;
-    const input: EventInput = { calendarId: (writableCalendars.find((c) => !hiddenIds.has(c.id)) ?? writableCalendars[0]).id, title: "Nouvel événement", start: start.toISOString(), end: end.toISOString(), allDay: false, location: "", description: "", repeat: "none" };
+    const input: EventInput = { calendarId: newCalendar.id, title: "Nouvel événement", start: start.toISOString(), end: end.toISOString(), allDay: false, location: "", description: "", repeat: "none" };
     const drawn: CalendarEvent = { ...input, key: `drawn:${start.getTime()}`, id: "", occurrenceId: null, recurring: false };
     setDetails(null);
     patch((list) => [...list, drawn]);
@@ -280,12 +281,18 @@ export function CalendarView() {
     if (!wanted || !data) return;
     const event = data.events.find((e) => e.key === wanted.key);
     if (event) {
-      setWanted(null);
       // Next to the event when the view shows it, in the middle of the window otherwise.
       const el = document.querySelector<HTMLElement>(`[data-event="${CSS.escape(event.key)}"]`);
       el?.scrollIntoView({ block: "center" });
       // Two frames later: the grid has scrolled, and its scroll does not close the popover that opens.
-      let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => setDetails({ event, rect: el?.getBoundingClientRect() ?? null, from: el }))));
+      // The link is only forgotten then: forgetting it now would run this cleanup and cancel the frames.
+      let frame = requestAnimationFrame(
+        () =>
+          (frame = requestAnimationFrame(() => {
+            setWanted(null);
+            setDetails({ event, rect: el?.getBoundingClientRect() ?? null, from: el });
+          })),
+      );
       return () => cancelAnimationFrame(frame);
     } else if (loaded && loaded.key === rangeKey && loaded.read > wanted.after) {
       // Read since the link came, and it is not there: the event does not exist any more.
@@ -325,21 +332,18 @@ export function CalendarView() {
 
   const body = !data ? (
     error ? (
-      <Problem message={error} onRetry={() => void load()} />
+      <Problem message={error} onRetry={refresh} />
     ) : (
       <CalendarSkeleton view={view} phone={phone} />
     )
   ) : view === "month" && !phone ? (
     <MonthGrid anchor={anchor} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} onDay={openDay} onCreate={canWrite ? (d) => create(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9)) : undefined} />
   ) : view === "month" ? (
-    <>
-      <PhoneMonth anchor={anchor} now={now} events={events} calendars={calendarById} onPick={goTo} />
-      <Agenda from={anchor} days={1} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} phone onCreate={canWrite ? add : undefined} />
-    </>
+    <Agenda from={anchor} days={1} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} phone onCreate={canWrite ? add : undefined} />
   ) : view === "list" ? (
     <Agenda from={anchor} days={LIST_DAYS} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} phone={phone} onCreate={canWrite ? add : undefined} />
   ) : (
-    <TimeGrid days={viewDays(view, anchor)} events={events} calendars={calendarById} now={now} canWrite={canWrite} alfredUrl={alfredUrl} phone={phone} onOpen={open} onDay={openDay} onCreate={create} onDraw={(start, end) => void draw(start, end)} onMove={(e, start) => void change(e, start, new Date(start.getTime() + Date.parse(e.end) - Date.parse(e.start)), "Événement déplacé")} onResize={(e, end) => void change(e, new Date(e.start), end, "Durée modifiée")} />
+    <TimeGrid days={viewDays(view, anchor)} events={events} calendars={calendarById} now={now} canWrite={canWrite} alfredUrl={alfredUrl} phone={phone} onOpen={open} onDay={openDay} onCreate={create} onDraw={(start, end) => void draw(start, end)} drawColor={newCalendar?.color} onMove={(e, start) => void change(e, start, new Date(start.getTime() + Date.parse(e.end) - Date.parse(e.start)), "Événement déplacé")} onResize={(e, end) => void change(e, new Date(e.start), end, "Durée modifiée")} />
   );
 
   const trouble = error && data && <p className="shrink-0 border-t border-line bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-5 py-2 text-[12.5px] text-danger max-md:px-4 max-md:text-[13.5px]">{error}</p>;
@@ -351,7 +355,7 @@ export function CalendarView() {
       {phone ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <header className="shrink-0 px-4 pt-3 pb-2.5">
-            <div className="flex items-center gap-1.5">
+            <div className="flex min-h-10 items-center gap-1.5">
               <h1 className="min-w-0 flex-1 truncate font-display text-[31px] leading-[1.05] tracking-[-0.01em] first-letter:uppercase" aria-live="polite">
                 {anchor.toLocaleDateString("fr-CH", { month: "long" })} <span className="text-ink-3">{anchor.getFullYear()}</span>
               </h1>
@@ -363,7 +367,7 @@ export function CalendarView() {
                 </button>
               )}
             </div>
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex min-h-10 items-center gap-2">
               <Segmented label="Vue" value={view} onChange={pickView} options={PHONE_VIEWS} className="shrink-0 flex-nowrap [&>button]:h-9 [&>button]:px-3 [&>button]:text-[14px]" />
               <span className="flex-1" />
               {!sameDay(anchor, now) && (
@@ -378,7 +382,8 @@ export function CalendarView() {
               )}
             </div>
           </header>
-          {view !== "month" && <WeekStrip anchor={anchor} now={now} events={events} onPick={goTo} />}
+          {/* Both browse without the events (their dots come with them): they are there from the first frame. */}
+          {view === "month" ? <PhoneMonth anchor={anchor} now={now} events={events} calendars={calendarById} onPick={goTo} /> : <WeekStrip anchor={anchor} now={now} events={events} onPick={goTo} />}
           {body}
           {trouble}
         </div>
