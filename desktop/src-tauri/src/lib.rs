@@ -53,18 +53,32 @@ const SAME_WINDOW_LINKS: &str = r#"
 })();
 "#;
 
+/// What a touched notification may open on the iPhone, and the script that tells the Lamio page.
+/// Nothing of Tauri in there, so its tests run on any machine.
+#[cfg(any(target_os = "ios", test))]
+mod open;
+
 /// iPhone push notifications. The native side (main.mm) asks iOS for permission and for the device's
 /// push token, then hands it to `lamio_push_token_ready`. The token is given to the Lamio page, which
 /// registers it with the server (/api/push/devices) under the signed-in account. The window loads a
 /// remote site and has no access to app commands, so the token goes in as a script, not through IPC.
+/// A touched notification goes the same way: main.mm hands the page it is about (the `url` the
+/// server put in the notification) to `lamio_open_path`, and the Lamio page gets it as a script.
 #[cfg(target_os = "ios")]
 mod push {
+    use crate::open::Waiting;
     use std::ffi::{c_char, CStr};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
     use tauri::{AppHandle, Manager, Wry};
 
     static TOKEN: Mutex<Option<String>> = Mutex::new(None);
     static APP: OnceLock<AppHandle<Wry>> = OnceLock::new();
+    /// The page of a touched notification, until a Lamio page has it.
+    static OPEN: Mutex<Option<Waiting>> = Mutex::new(None);
+    /// True while the window shows a loaded Lamio page (not the waiting page, not the sign-in).
+    static ON_LAMIO: AtomicBool = AtomicBool::new(false);
 
     pub fn script() -> Option<String> {
         let token = TOKEN.lock().ok()?.clone()?;
@@ -97,6 +111,56 @@ mod push {
             }
         }
     }
+
+    /// Told at each step of a page load (see `on_page_load` below). The page address alone would
+    /// not do: while a page loads, the window already gives the address it is going to.
+    pub fn set_on_lamio(loaded: bool) {
+        ON_LAMIO.store(loaded, Ordering::Relaxed);
+    }
+
+    /// The script that opens the page that waits, for the Lamio page that is in the window now.
+    /// The page is forgotten once its time has passed (see open.rs): a reload later on opens
+    /// nothing.
+    pub fn open_script() -> Option<String> {
+        let mut slot = OPEN.lock().ok()?;
+        let js = slot.as_mut()?.hand_over(Instant::now());
+        if js.is_none() {
+            *slot = None;
+        }
+        js
+    }
+
+    /// Called by main.mm when a notification is touched, with the `url` of the notification.
+    /// When the touch launches the app, iOS may give it twice (launch options, then the
+    /// notification delegate): the same page twice is harmless.
+    #[no_mangle]
+    pub extern "C" fn lamio_open_path(path: *const c_char) {
+        if path.is_null() {
+            return;
+        }
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        // What is not a page of Lamio stops here, and never replaces a page that waits.
+        let Some(waiting) = Waiting::new(path) else {
+            return;
+        };
+        if let Ok(mut slot) = OPEN.lock() {
+            *slot = Some(waiting);
+        }
+        // A Lamio page is there: it opens now. Otherwise the next Lamio page that loads takes it
+        // (after the waiting page at launch, after the sign-in with the Compte Postmelo).
+        if !ON_LAMIO.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(app) = APP.get() {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(js) = open_script() {
+                    let _ = window.eval(&js);
+                }
+            }
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -111,7 +175,9 @@ pub fn run() {
             let home = home();
             let host = home.host_str().map(str::to_owned);
             let account = account_host();
-            // Lamio itself (and only Lamio) may notify and set the count on the Dock icon.
+            // Lamio itself (and only Lamio) may notify, set the count on the Dock icon, make the icon
+            // bounce while a call rings, and bring its own window back to the front (a call answered
+            // from a notification): these commands and no other.
             #[cfg(desktop)]
             {
                 use tauri::{ipc::CapabilityBuilder, Manager};
@@ -122,7 +188,11 @@ pub fn run() {
                         .remote(site.to_string())
                         .window("main")
                         .permission("notification:default")
-                        .permission("core:window:allow-set-badge-count"),
+                        .permission("core:window:allow-set-badge-count")
+                        .permission("core:window:allow-request-user-attention")
+                        .permission("core:window:allow-set-focus")
+                        .permission("core:window:allow-show")
+                        .permission("core:window:allow-unminimize"),
                 )?;
             }
             #[cfg(target_os = "ios")]
@@ -138,16 +208,25 @@ pub fn run() {
             let builder = builder
                 .inner_size(1240.0, 820.0)
                 .min_inner_size(420.0, 560.0);
-            // Each time a Lamio page has loaded, it gets the push token if iOS already gave one.
+            // Each time a Lamio page has loaded, it gets the push token if iOS already gave one, and
+            // the page of a touched notification if one waits.
             #[cfg(target_os = "ios")]
             let builder = {
                 let lamio = host.clone();
                 builder.on_page_load(move |window, payload| {
-                    let on_lamio = payload.url().host_str().map(str::to_owned) == lamio;
-                    if on_lamio
-                        && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
-                    {
+                    // The waiting page (tauri://localhost) is never Lamio, even when Lamio is a
+                    // development server on localhost.
+                    let on_lamio = payload.url().scheme() != "tauri"
+                        && payload.url().host_str().map(str::to_owned) == lamio;
+                    let loaded = on_lamio
+                        && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
+                    // False again as soon as another page starts to load.
+                    push::set_on_lamio(loaded);
+                    if loaded {
                         if let Some(js) = push::script() {
+                            let _ = window.eval(&js);
+                        }
+                        if let Some(js) = push::open_script() {
                             let _ = window.eval(&js);
                         }
                     }
