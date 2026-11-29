@@ -8,6 +8,7 @@ import type { CalendarEvent, CalendarInfo, EventInput, RepeatRule } from "@/lib/
 import { api, cn } from "@/lib/utils";
 import { Button, Field, inputClass, Modal, Segmented, selectClass, Switch } from "../ui";
 import { removeEvent, REPEATS } from "./actions";
+import { REACH } from "./parts";
 
 /** `fresh`: the event was just drawn in the grid, its title is still to be typed. */
 export type Draft = { mode: "new"; start: Date; end: Date; allDay: boolean; calendarId: string; title?: string; description?: string } | { mode: "edit"; event: CalendarEvent; fresh?: boolean };
@@ -171,7 +172,7 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
         <div className="relative grid gap-3">
           <div className="absolute top-[-5px] right-0 flex items-center gap-2 text-[12.5px] text-ink-2 max-md:top-[-7px] max-md:text-[14px]">
             Toute la journée
-            <Switch checked={form.allDay} onChange={(v) => set("allDay", v)} label="Toute la journée" className="scale-[0.84] max-md:scale-100" />
+            <Switch checked={form.allDay} onChange={(v) => set("allDay", v)} label="Toute la journée" className="scale-[0.84] max-md:scale-100 max-md:before:absolute max-md:before:-inset-x-2 max-md:before:-inset-y-2.5" />
           </div>
           <Field label="Début">
             <div className="flex gap-1.5">
@@ -231,7 +232,7 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
                         const next = new Date(start.getTime() + l.minutes * 60_000);
                         setForm((f) => ({ ...f, endDay: dayKey(next), endTime: hm(next) }));
                       }}
-                      className={cn("press tabular h-7 rounded-full px-2.5 text-[12px] font-medium max-md:h-9 max-md:px-3.5 max-md:text-[14px]", on ? "bg-accent-soft text-accent" : "bg-ink/[0.055] text-ink-2 hover:bg-ink/[0.09] hover:text-ink")}
+                      className={cn("press tabular h-7 rounded-full px-2.5 text-[12px] font-medium max-md:h-9 max-md:px-3.5 max-md:text-[14px]", REACH, on ? "bg-accent-soft text-accent" : "bg-ink/[0.055] text-ink-2 hover:bg-ink/[0.09] hover:text-ink")}
                     >
                       {l.label}
                     </button>
@@ -254,14 +255,14 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
               {hasRoom ? (
                 <>
                   <span className="min-w-0 flex-1 truncate font-medium">Visio Lamio ajoutée</span>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, room: null, wantsRoom: false }))} className="max-md:h-9 max-md:text-[14px]">
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, room: null, wantsRoom: false }))} className={cn("max-md:h-9 max-md:text-[14px]", REACH)}>
                     Retirer
                   </Button>
                 </>
               ) : (
                 <>
                   <span className="min-w-0 flex-1 truncate text-ink-3">Une salle pour se voir en ligne</span>
-                  <Button type="button" size="sm" onClick={() => set("wantsRoom", true)} className="max-md:h-9 max-md:text-[14px]">
+                  <Button type="button" size="sm" onClick={() => set("wantsRoom", true)} className={cn("max-md:h-9 max-md:text-[14px]", REACH)}>
                     Ajouter une visio
                   </Button>
                 </>

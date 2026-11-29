@@ -27,6 +27,12 @@ export function whereOf(e: CalendarEvent, alfredUrl: string) {
   return { place: placeLabel(location) || (visio ? "Visio" : ""), visio };
 }
 
+/**
+ * On a phone, a control drawn smaller than a finger still answers on 44 px: an invisible margin of
+ * 4 px around it (the control must not be positioned by itself).
+ */
+export const REACH = "max-md:relative max-md:before:absolute max-md:before:-inset-1";
+
 const PHONE = "(max-width: 767px)";
 
 /** The phone layout (below 768 px, like the `max-md:` classes), followed when the window is resized. */

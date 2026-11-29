@@ -14,7 +14,7 @@ import "./calendar.css";
 import { EventDetails } from "./event-details";
 import { EventDialog, type Draft } from "./event-dialog";
 import { MonthGrid } from "./month-grid";
-import { CalendarChecks, Popover, useIsPhone, useNow } from "./parts";
+import { CalendarChecks, Popover, REACH, useIsPhone, useNow } from "./parts";
 import { PhoneMonth, WeekStrip } from "./phone";
 import { ReminderMenu } from "./reminder-menu";
 import { SidePanel } from "./side-panel";
@@ -362,21 +362,21 @@ export function CalendarView() {
               {loading && <span className="mr-1 size-1.5 animate-pulse rounded-full bg-accent" role="status" aria-label="Chargement" />}
               <ReminderMenu />
               {canWrite && (
-                <button onClick={add} aria-label="Nouvel événement" className={cn("press ml-1 flex size-10 shrink-0 items-center justify-center rounded-full", primaryClass)}>
+                <button onClick={add} aria-label="Nouvel événement" className={cn("press ml-1 flex size-10 shrink-0 items-center justify-center rounded-full", REACH, primaryClass)}>
                   <Plus className="size-5" strokeWidth={2.4} />
                 </button>
               )}
             </div>
             <div className="mt-3 flex min-h-10 items-center gap-2">
-              <Segmented label="Vue" value={view} onChange={pickView} options={PHONE_VIEWS} className="shrink-0 flex-nowrap [&>button]:h-9 [&>button]:px-3 [&>button]:text-[14px]" />
+              <Segmented label="Vue" value={view} onChange={pickView} options={PHONE_VIEWS} className="shrink-0 flex-nowrap [&>button]:relative [&>button]:h-9 [&>button]:px-3 [&>button]:text-[14px] [&>button]:before:absolute [&>button]:before:inset-x-0 [&>button]:before:-inset-y-1" />
               <span className="flex-1" />
               {!sameDay(anchor, now) && (
-                <button onClick={today} className="press h-9 shrink-0 rounded-full bg-accent-soft px-3 text-[14px] font-medium text-accent">
+                <button onClick={today} className={cn("press h-9 shrink-0 rounded-full bg-accent-soft px-3 text-[14px] font-medium text-accent", REACH)}>
                   Aujourd&apos;hui
                 </button>
               )}
               {calendars.length > 0 && (
-                <IconButton label="Calendriers" active={!!filter} onClick={toggleFilter} className="size-10 rounded-full">
+                <IconButton label="Calendriers" active={!!filter} onClick={toggleFilter} className={cn("size-10 rounded-full", REACH)}>
                   <ListFilter className="size-[19px]" />
                 </IconButton>
               )}
@@ -448,7 +448,7 @@ export function CalendarView() {
               {!canWrite && <span>Lamio lit Alfred sans pouvoir y écrire.</span>}
               <span className="flex-1" />
               {alfredUrl && (
-                <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-medium text-ink-2">
+                <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex h-11 items-center gap-1 font-medium text-ink-2">
                   Ouvrir Alfred
                   <ArrowUpRight className="size-4" />
                 </a>

@@ -102,6 +102,9 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
   };
 
   const row = "flex items-start gap-2.5 text-ink-2 [&>svg]:mt-[3px] [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-ink-3";
+  // On a phone the e-mail and the number are things one touches: a row of 44 px each.
+  const phoneRow = "max-md:items-center max-md:[&>svg]:mt-0";
+  const phoneLink = "max-md:flex max-md:min-h-11 max-md:flex-1 max-md:items-center";
 
   return (
     <div className={cn("flex flex-col gap-2.5 text-[13.5px]", sheet && "gap-3 text-[15px]")}>
@@ -161,32 +164,32 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
       )}
 
       {booking && (
-        <div className="mt-1 flex flex-col gap-1.5 rounded-xl border border-line bg-surface-2 p-3">
+        <div className="mt-1 flex flex-col gap-1.5 rounded-xl border border-line bg-surface-2 p-3 max-md:gap-0 max-md:pb-3.5">
           <p className="text-[11px] font-semibold tracking-[0.06em] text-ink-3 uppercase">Rendez-vous · {booking.typeName}</p>
           {booking.name && (
-            <p className={cn(row, "font-medium text-ink")}>
+            <p className={cn(row, phoneRow, "font-medium text-ink max-md:min-h-10")}>
               <UserRound />
               {booking.name}
             </p>
           )}
           {booking.email && (
-            <p className={row}>
+            <p className={cn(row, phoneRow)}>
               <Mail />
-              <a href={`mailto:${booking.email}`} className="min-w-0 break-all hover:text-ink hover:underline">
+              <a href={`mailto:${booking.email}`} className={cn("min-w-0 break-all hover:text-ink hover:underline", phoneLink)}>
                 {booking.email}
               </a>
             </p>
           )}
           {booking.phone && (
-            <p className={row}>
+            <p className={cn(row, phoneRow)}>
               <Phone />
-              <a href={`tel:${booking.phone.replace(/\s+/g, "")}`} className="tabular hover:text-ink hover:underline">
+              <a href={`tel:${booking.phone.replace(/\s+/g, "")}`} className={cn("tabular hover:text-ink hover:underline", phoneLink)}>
                 {booking.phone}
               </a>
             </p>
           )}
           {booking.videoUrl && (
-            <a href={booking.videoUrl} target="_blank" rel="noreferrer" className="press mt-1.5 flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-[13.5px] font-medium shadow-soft hover:border-ink/20 max-md:h-12 max-md:rounded-xl max-md:text-[16px]">
+            <a href={booking.videoUrl} target="_blank" rel="noreferrer" className="press mt-1.5 flex h-9 items-center max-md:mt-2 justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-[13.5px] font-medium shadow-soft hover:border-ink/20 max-md:h-12 max-md:rounded-xl max-md:text-[16px]">
               <Video className="size-4" />
               Ouvrir la visio dans Alfred
               <ArrowUpRight className="size-3.5 text-ink-3" />
@@ -231,7 +234,7 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
         ) : (
           <>
             {alfredUrl && (
-              <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-md text-[12.5px] font-medium text-ink-3 hover:text-ink max-md:text-[14px]">
+              <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-md text-[12.5px] font-medium text-ink-3 hover:text-ink max-md:h-11 max-md:text-[14px]">
                 Alfred
                 <ArrowUpRight className="size-3.5" />
               </a>
