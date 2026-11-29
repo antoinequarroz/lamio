@@ -445,8 +445,9 @@ export default function CallRoom({ call, onLeave }: { call: OpenCall; onLeave: (
   const everyoneDeclined = rung.length > 0 && rung.every((u) => declinedBy.includes(u.id));
   const ringing = phase === "live" && rung.length > 0 && !answered && !everyoneDeclined && now - startedAt < RING_MS;
   const noAnswer = rung.length > 0 && !answered && !everyoneDeclined && now - startedAt >= RING_MS;
-  // Still ringing somewhere (even if I could not get in myself): leaving now calls it off.
-  waiting.current = call.rings.length > 0 && !answered && !everyoneDeclined;
+  // Nobody came (it still rings somewhere, or everyone declined): leaving now ends the call for
+  // everyone, even if I could not get in myself. Its card then says so at once.
+  waiting.current = call.rings.length > 0 && !answered;
 
   // What the caller hears while it rings.
   useEffect(() => (ringing ? startTone("outgoing") : undefined), [ringing]);

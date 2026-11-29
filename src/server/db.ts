@@ -634,9 +634,9 @@ export function ringingCalls(userId: string, nowMs = Date.now()): RingingCall[] 
   });
 }
 
-/** Where this person started this call, while it can still ring (so they may call it off). */
-export function callStartedBy(slug: string, userId: string, nowMs = Date.now()): string | null {
-  const since = new Date(nowMs - RING_MS).toISOString();
+/** Where this person started this call, less than `withinMs` ago (by default: while it can still ring). */
+export function callStartedBy(slug: string, userId: string, nowMs = Date.now(), withinMs = RING_MS): string | null {
+  const since = new Date(nowMs - withinMs).toISOString();
   const row = db().prepare("select conversation_id from messages where call is not null and json_extract(call, '$.slug') = ? and user_id = ? and created_at > ? order by id limit 1").get(slug, userId, since) as { conversation_id: string } | undefined;
   return row?.conversation_id ?? null;
 }

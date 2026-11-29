@@ -485,5 +485,8 @@ describe("appels", () => {
     expect(store.callStartedBy("dddd-dddd-2222", bob.id, now + 5000)).toBeNull();
     expect(store.callStartedBy("zzzz-zzzz-2222", ana.id, now + 5000)).toBeNull();
     expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + store.RING_MS + 5000)).toBeNull();
+    // Raccrocher un peu après la fin de la sonnerie : la route d'annulation regarde deux fois plus loin.
+    expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + store.RING_MS + 5000, 2 * store.RING_MS)).toBe(dm);
+    expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + 2 * store.RING_MS + 5000, 2 * store.RING_MS)).toBeNull();
   });
 });
