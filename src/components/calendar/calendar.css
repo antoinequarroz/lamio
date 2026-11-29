@@ -1,0 +1,85 @@
+/* The Calendrier tab: what the utility classes do not say well (the colour of an event from its
+   calendar, the lines of the hours, the snapping pagers of the phone). */
+
+/* An event wears the colour of its calendar (--c, set inline): a soft tint of it on the page,
+   a little stronger under the pointer. Dark needs more of the colour to read as a tint. */
+.cal-tint {
+  --cal-mix: 15%;
+  --cal-mix-hover: 23%;
+  background: color-mix(in oklab, var(--c) var(--cal-mix), var(--surface));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cal-tint {
+    --cal-mix: 24%;
+    --cal-mix-hover: 32%;
+  }
+}
+:root[data-theme="dark"] .cal-tint {
+  --cal-mix: 24%;
+  --cal-mix-hover: 32%;
+}
+@media (hover: hover) {
+  button.cal-tint:hover {
+    background: color-mix(in oklab, var(--c) var(--cal-mix-hover), var(--surface));
+  }
+}
+
+/* The hours of a day (--hour: the height of one): a line under each hour, a fainter one at the half. */
+.cal-hours {
+  background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in oklab, var(--line) 45%, transparent) 1px, transparent 1px);
+  background-size: 100% var(--hour);
+  background-position:
+    0 -1px,
+    0 calc(var(--hour) / 2 - 1px);
+}
+
+/* The header of the time grid sits over a scrolling body: it keeps the same room for the scrollbar,
+   so the days stay above their columns. */
+.cal-gutter {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+/* Phone: the week strip and the month are three pages side by side (before, now, after) in a
+   scroller that snaps to one page; the finger moves it, the browser does the rest. */
+.cal-pager {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cal-pager::-webkit-scrollbar {
+  display: none;
+}
+.cal-pager > * {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+/* A view that replaces another settles in softly. */
+@keyframes cal-in {
+  from {
+    opacity: 0;
+  }
+}
+.cal-in {
+  animation: cal-in 180ms var(--ease-out) both;
+}
+
+/* The block being drawn or moved floats a little over the grid. */
+.cal-ghost {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.1),
+    0 10px 24px -10px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-in {
+    animation: none;
+  }
+}
