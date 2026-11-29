@@ -216,6 +216,9 @@ export function db() {
   conn.exec("create index if not exists mail_messages_mid on mail_messages (user_id, message_id)");
   // A video call started in the conversation (its room lives in Alfred): {"slug","title"} as JSON.
   addColumn("messages", "call", "text");
+  // Few messages are calls: finding one by its room, or the calls young enough to ring, must not read every message.
+  conn.exec("create index if not exists messages_call_slug on messages (json_extract(call, '$.slug')) where call is not null");
+  conn.exec("create index if not exists messages_call_at on messages (created_at) where call is not null");
   // Mails, sorted inbox: what the headers say a mail is (null: not read yet), and how to leave its list.
   addColumn("mail_messages", "kind", "text");
   addColumn("mail_messages", "unsubscribe", "text");

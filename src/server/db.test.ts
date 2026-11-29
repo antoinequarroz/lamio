@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as store from "./db";
 
 const account = (n: string) => ({ email: `${n}@exemple.ch`, name: n, salt: "s", hash: "h" });
@@ -457,6 +457,30 @@ describe("appels", () => {
     expect(cleo.id).not.toBe(bob.id);
   });
 
+  it("un canal privé sonne jusqu'à sept autres personnes, plus au-delà, et qui refuse compte les mêmes que la sonnerie", () => {
+    const { ana } = team();
+    const secret = store.createChannel({ name: "secret", private: true, createdBy: ana.id })!;
+    const others = Array.from({ length: 8 }, (_, i) => store.createUser({ ...account(`Membre${i}`), role: "member" })!);
+    const ids = (n: number) => others.slice(0, n).map((p) => p.id).sort();
+    for (const p of others.slice(0, 6)) store.addMember(secret, p.id);
+    // À 7 dans le canal : les 6 autres.
+    expect(store.ringAudience(secret, ana.id).sort()).toEqual(ids(6));
+    // À 8 : les 7 autres, c'est le plus grand canal qui sonne.
+    store.addMember(secret, others[6].id);
+    expect(store.ringAudience(secret, ana.id).sort()).toEqual(ids(7));
+    // Vu de quelqu'un qu'il a fait sonner (celui qui refuse) : le même nombre, et celle qui appelle en est.
+    const told = store.ringAudience(secret, others[0].id);
+    expect(told).toHaveLength(7);
+    expect(told).toContain(ana.id);
+    const m = store.addMessage({ conversationId: secret, userId: ana.id, body: "", fileIds: [], call: { slug: "eeee-eeee-2222", title: "#secret" } })!;
+    expect(store.ringingCalls(others[6].id, Date.parse(m.createdAt) + 1000).map((r) => r.call.slug)).toEqual(["eeee-eeee-2222"]);
+    // À 9 : il ne sonne plus pour personne, l'appel n'est qu'une invitation dans le canal.
+    store.addMember(secret, others[7].id);
+    expect(store.ringAudience(secret, ana.id)).toEqual([]);
+    expect(store.ringAudience(secret, others[0].id)).toEqual([]);
+    expect(store.ringingCalls(others[6].id, Date.parse(m.createdAt) + 1000)).toEqual([]);
+  });
+
   it("un appel sonne pour celui qu'on appelle pendant RING_MS, et seul le dernier d'une conversation sonne", () => {
     const { ana, bob, cleo, general } = team();
     const dm = store.openDm(ana.id, bob.id).id;
@@ -490,5 +514,35 @@ describe("appels", () => {
     // Raccrocher un peu après la fin de la sonnerie : la route d'annulation regarde deux fois plus loin.
     expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + store.RING_MS + 5000, 2 * store.RING_MS)).toBe(dm);
     expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + 2 * store.RING_MS + 5000, 2 * store.RING_MS)).toBeNull();
+    // Sur la vie de la salle (12 heures) : qui a lancé l'appel et y revient plus tard reste celle qui l'a lancé.
+    expect(store.callStartedBy("dddd-dddd-2222", ana.id, now + 3_600_000, 12 * 3_600_000)).toBe(dm);
+    expect(store.callStartedBy("dddd-dddd-2222", bob.id, now + 3_600_000, 12 * 3_600_000)).toBeNull();
+  });
+
+  it("retrouve un appel par sa salle, et les appels assez jeunes pour sonner, sans lire tous les messages", () => {
+    const { ana, bob } = team();
+    const dm = store.openDm(ana.id, bob.id).id;
+    store.addMessage({ conversationId: dm, userId: ana.id, body: "", fileIds: [], call: { slug: "ffff-ffff-2222", title: "Ana · Bob" } });
+    // Les requêtes telles que les fonctions les posent, et le plan que SQLite en fait.
+    const prepare = vi.spyOn(store.db(), "prepare");
+    const plansOf = (ask: () => unknown) => {
+      prepare.mockClear();
+      ask();
+      const asked = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("from messages where call is not null"));
+      return asked.map((sql) => (store.db().prepare(`explain query plan ${sql}`).all(...Array.from({ length: sql.split("?").length - 1 }, () => "x")) as { detail: string }[]).map((r) => r.detail).join(" / "));
+    };
+    const bySlug = [plansOf(() => store.mayJoinCall("ffff-ffff-2222", bob.id)), plansOf(() => store.callConversations("ffff-ffff-2222")), plansOf(() => store.callStartedBy("ffff-ffff-2222", ana.id))];
+    for (const plans of bySlug) {
+      expect(plans).toHaveLength(1);
+      expect(plans[0]).toContain("USING INDEX messages_call_slug");
+    }
+    const byAge = plansOf(() => store.ringingCalls(bob.id));
+    expect(byAge).toHaveLength(1);
+    expect(byAge[0]).toContain("USING INDEX messages_call_at");
+    prepare.mockRestore();
+    // Et les index ne changent rien à ce qu'elles trouvent.
+    expect(store.mayJoinCall("ffff-ffff-2222", bob.id)).toBe(true);
+    expect(store.callConversations("ffff-ffff-2222")).toEqual([dm]);
+    expect(store.ringingCalls(bob.id).map((r) => r.call.slug)).toEqual(["ffff-ffff-2222"]);
   });
 });
