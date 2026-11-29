@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, Check, ChevronLeft, Download, Eye, File, FileText, Image as ImageIcon, Flag, Folder, FolderInput, FolderPlus, Forward, Inbox, List, Loader2, Mail, Clock, MailOpen, MailX, AlarmClock, BellRing, MessageSquareShare, MessagesSquare, MoreHorizontal, PanelLeftClose, Sparkles, PanelLeftOpen, Paperclip, Pencil, PencilLine, RefreshCw, Reply, ReplyAll, Search, Send, ShieldAlert, ShieldCheck, SquarePen, TicketPlus, Trash2, X, Zap } from "lucide-react";
+import { Archive, Check, ChevronLeft, Download, Eye, FileText, Flag, Folder, FolderInput, FolderPlus, Forward, Inbox, List, Loader2, Mail, Clock, MailOpen, MailX, AlarmClock, BellRing, MessageSquareShare, MessagesSquare, MoreHorizontal, PanelLeftClose, Sparkles, PanelLeftOpen, Paperclip, Pencil, PencilLine, RefreshCw, Reply, ReplyAll, Search, Send, ShieldAlert, ShieldCheck, SquarePen, TicketPlus, Trash2, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,8 @@ import { ShareDialog, TicketDialog } from "@/components/mail/gateways";
 import { WhenMenu, whenText } from "@/components/mail/when-menu";
 import { ImagePreview, MailFrame } from "@/components/mail/mail-frame";
 import { ResizeHandle } from "@/components/resize-handle";
-import { Avatar, Button, Card, Kbd, Modal } from "@/components/ui";
+import { FileBadge } from "@/components/file-badge";
+import { Avatar, Button, Card, EmptyState, Kbd, Modal, Skeleton, primaryClass } from "@/components/ui";
 import { useApp } from "@/lib/store";
 import { useStored } from "@/lib/use-stored";
 import { useSwipeBack } from "@/lib/swipe-back";
@@ -610,8 +611,8 @@ export function MailView() {
             Rechercher dans les mails
           </button>
         </header>
-        <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-3 max-md:hidden">
-          <select value={folder} onChange={(e) => go(e.target.value, null)} aria-label="Dossier" className="h-8 min-w-0 rounded-lg border border-line-strong bg-surface px-2 text-[13px] lg:hidden">
+        <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-line pr-2 pl-4 max-md:hidden">
+          <select value={folder} onChange={(e) => go(e.target.value, null)} aria-label="Dossier" className="select h-8 min-w-0 rounded-lg border border-line-strong bg-surface pl-2.5 text-[13px] font-medium shadow-soft lg:hidden">
             {folders.map((f) => (
               <option key={f.path} value={f.path}>
                 {f.name}
@@ -624,11 +625,12 @@ export function MailView() {
               <PanelLeftOpen className="size-4" />
             </button>
           )}
-          <span className="truncate text-[14px] font-medium max-lg:hidden">{current?.name ?? folder}</span>
-          {current && current.unread > 0 && <span className="tabular shrink-0 text-[12px] whitespace-nowrap text-ink-3 max-xl:hidden">{current.unread} non lus</span>}
-          <span className="ml-auto flex items-center gap-1" title={info.live ? "Temps réel actif : les nouveaux mails arrivent en direct" : "Temps réel en cours de connexion"}>
-            <Zap className={cn("size-3.5", info.live ? "text-accent" : "text-ink-3")} />
-            <span className="text-[11.5px] whitespace-nowrap text-ink-3 max-xl:hidden">{info.live ? "En direct" : "Connexion…"}</span>
+          <span className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] max-lg:hidden">{folder === "INBOX" ? "Réception" : (current?.name ?? folder)}</span>
+          {current && current.unread > 0 && <span className="tabular shrink-0 rounded-full bg-accent-soft px-1.5 text-[11px] leading-[18px] font-semibold text-accent" aria-label={`${current.unread} non lus`}>{current.unread}</span>}
+          {/* Live: a softly breathing dot, the explanation in its tooltip. */}
+          <span tabIndex={0} data-tip={info.live ? "En direct : les nouveaux mails arrivent tout seuls" : "Connexion au temps réel…"} aria-label={info.live ? "En direct" : "Connexion…"} className="relative mr-auto ml-1 flex size-4 shrink-0 items-center justify-center rounded-full outline-none">
+            {info.live && <span className="absolute size-2 animate-ping rounded-full bg-ok/40 [animation-duration:2.4s] motion-reduce:hidden" />}
+            <span className={cn("relative size-[7px] rounded-full", info.live ? "bg-ok" : "bg-ink-3/50")} />
           </span>
           <button
             onClick={toggleThreads}
@@ -1047,17 +1049,24 @@ function MessageList({
 
   if (!messages.length)
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-[13px] text-ink-3">
+      <div className="flex flex-1 flex-col">
         {loading ? (
-          <>
-            <Loader2 className="size-5 animate-spin" />
-            {onSelect ? "Synchronisation de ta boîte…" : "Recherche…"}
-          </>
+          <div className="flex flex-col" aria-label={onSelect ? "Synchronisation de ta boîte…" : "Recherche…"}>
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="flex gap-3 border-b border-line py-3 pr-4 pl-4">
+                <Skeleton className="size-8 shrink-0 rounded-[9px] max-md:hidden" />
+                <div className="flex flex-1 flex-col gap-2 pt-0.5">
+                  <Skeleton className="h-3" style={{ width: `${34 + ((i * 17) % 30)}%` }} />
+                  <Skeleton className="h-3" style={{ width: `${58 + ((i * 23) % 30)}%` }} />
+                  <Skeleton className="h-2.5 w-[88%]" />
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
-          <>
-            <EmptyIcon className="size-6" strokeWidth={1.5} />
+          <EmptyState icon={<EmptyIcon className="size-6" strokeWidth={1.8} />} title={onSelect ? "Rien ici" : "Aucun résultat"} className="m-auto py-10">
             {empty}
-          </>
+          </EmptyState>
         )}
       </div>
     );
@@ -1076,7 +1085,9 @@ function MessageList({
               key={keyOf(m)}
               className={cn(
                 "group relative border-b border-line transition-colors duration-300 max-md:ml-4 max-md:active:bg-ink/[0.05]",
-                checked ? "bg-[color-mix(in_oklab,var(--accent)_16%,transparent)]" : active ? "bg-accent-soft" : "hover:bg-ink/[0.03]",
+                checked ? "bg-[color-mix(in_oklab,var(--accent)_16%,transparent)]" : active ? "bg-accent-soft" : "hover:bg-ink/[0.025]",
+                // The open mail: a thin accent bar on its left edge.
+                active && "md:before:absolute md:before:inset-y-2 md:before:left-0 md:before:w-[3px] md:before:rounded-r-full md:before:bg-accent",
                 fresh.has(keyOf(m)) && !active && !checked && "bg-[color-mix(in_oklab,var(--accent)_10%,transparent)]",
               )}
             >
@@ -1086,18 +1097,24 @@ function MessageList({
                 aria-label={checked ? "Désélectionner" : "Sélectionner"}
                 aria-pressed={checked}
                 className={cn(
-                  "absolute top-2.5 left-1 z-[1] flex size-6 items-center justify-center rounded-md max-md:hidden",
+                  "absolute top-3 left-4 z-[1] flex size-8 items-center justify-center rounded-[9px] max-md:hidden",
                   selected.size ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                 )}
               >
-                <span className={cn("flex size-4 items-center justify-center rounded border", checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface")}>{checked && <Check className="size-3" strokeWidth={3} />}</span>
+                <span className={cn("flex size-[18px] items-center justify-center rounded-[5px] border-[1.5px] transition-colors", checked ? "border-accent bg-accent text-accent-ink" : "border-line-strong bg-surface")}>{checked && <Check className="size-3" strokeWidth={3} />}</span>
               </button>}
               <button
                 ref={active ? activeRef : undefined}
                 onClick={(e) => (onSelect && (e.metaKey || e.ctrlKey || e.shiftKey || selected.size) ? onSelect(m.uid, e.shiftKey) : onOpen(m))}
-                className="relative flex w-full flex-col gap-0.5 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset max-md:py-3 max-md:pr-4 max-md:pl-0 md:pl-8"
+                className="relative flex w-full flex-col gap-0.5 py-3 pr-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset max-md:py-3 max-md:pr-4 max-md:pl-0 md:pl-[60px]"
               >
-                {unread && <span className={cn("absolute top-[17px] left-1.5 size-1.5 rounded-full bg-accent max-md:top-[19px] max-md:-left-3 max-md:size-2 md:left-3", (selected.size > 0) && "md:hidden", "md:group-hover:hidden")} aria-label="Non lu" />}
+                {/* Who wrote: their face, replaced by the box when I hover or select. */}
+                <Avatar
+                  id={(m.from.address || who(m.from)).toLowerCase()}
+                  name={m.thread && m.thread.count > 1 ? m.thread.participants[0] ?? who(m.from) : who(m.from)}
+                  className={cn("absolute top-3 left-4 max-md:hidden", onSelect && (selected.size > 0 ? "opacity-0" : "group-hover:opacity-0"))}
+                />
+                {unread && <span className="absolute top-[22px] left-1.5 size-[7px] rounded-full bg-accent shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_16%,transparent)] max-md:top-[19px] max-md:-left-3 max-md:size-2 max-md:shadow-none" aria-label="Non lu" />}
                 <span className="flex items-baseline gap-2">
                   <span className={cn("min-w-0 flex-1 truncate text-[13.5px] max-md:text-[16px]", unread ? "font-semibold text-ink" : "text-ink-2 max-md:font-medium max-md:text-ink")}>{m.thread && m.thread.count > 1 ? m.thread.participants.join(", ") : who(m.from)}</span>
                   {m.thread && m.thread.count > 1 && <span className="tabular shrink-0 rounded-full bg-ink/[0.07] px-1.5 text-[11px] leading-[17px] font-medium text-ink-2" aria-label={`${m.thread.count} mails`}>{m.thread.count}</span>}
@@ -1106,7 +1123,7 @@ function MessageList({
                   <span className={cn("tabular shrink-0 text-[11.5px] max-md:text-[13px]", unread ? "font-medium text-accent" : "text-ink-3")}>{shortDate(m.date)}</span>
                 </span>
                 <span className={cn("truncate text-[13px] max-md:text-[15px]", unread ? "font-medium text-ink" : "text-ink-2")}>{m.subject || "(sans objet)"}</span>
-                <span className="line-clamp-2 text-[12.5px] leading-snug text-ink-3 max-md:text-[14px]">{m.preview || " "}</span>
+                <span className="line-clamp-2 text-[12.5px] leading-[1.45] text-ink-3 max-md:text-[14px]">{m.preview || " "}</span>
                 {folders && (
                   <span className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-3">
                     <Folder className="size-3" />
@@ -1300,9 +1317,22 @@ function Reader({
     );
   if (!mail)
     return (
-      <Centered>
-        <Loader2 className="size-5 animate-spin text-ink-3" />
-      </Centered>
+      <div className="flex flex-1 flex-col">
+        <header className="flex h-[52px] shrink-0 items-center border-b border-line px-3 md:px-4">{back}</header>
+        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3 px-8 pt-8 max-md:px-4" aria-label="Chargement du mail">
+          <Skeleton className="h-7 w-[62%]" />
+          <div className="mt-3 flex items-center gap-3">
+            <Skeleton className="size-9 rounded-[10px]" />
+            <div className="flex flex-1 flex-col gap-2">
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          </div>
+          <Skeleton className="mt-6 h-3 w-[92%]" />
+          <Skeleton className="h-3 w-[86%]" />
+          <Skeleton className="h-3 w-[70%]" />
+        </div>
+      </div>
     );
 
   const n = conversation ? ` la conversation (${folderUids.length > 1 ? `${folderUids.length} mails` : "1 mail"})` : "";
@@ -1341,22 +1371,21 @@ function Reader({
     }
   };
   return (
-    <article className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-3 md:px-6">
+    // A container: the toolbar adapts to the width of the reader, not of the window.
+    <article className="@container flex min-h-0 flex-1 flex-col">
+      <header className="flex h-[52px] shrink-0 items-center gap-0.5 border-b border-line px-3 md:px-4">
         {back}
-        <span className="min-w-0 truncate text-[12px] text-ink-3 max-sm:hidden">
-          {conversation ? `Conversation · ${members.length} mails` : new Date(mail.date).toLocaleString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-        </span>
-        <span className="flex-1" />
+        {/* Sorting the mail, on the left… */}
         <Action label={`Archiver${n} (E)`} Icon={Archive} onClick={() => run({ type: "archive" })} className="max-md:hidden" />
         {trash ? (
           <Action label={`Supprimer définitivement${n} (#)`} Icon={Trash2} onClick={() => run({ type: "delete" })} className="max-md:hidden" />
         ) : (
           <Action label={`Corbeille${n ? ` :${n}` : ""} (#)`} Icon={Trash2} onClick={() => run({ type: "trash" })} className="max-md:hidden" />
         )}
-        {junk ? <Action label="Pas un spam (!)" Icon={ShieldCheck} onClick={() => run({ type: "move", to: "INBOX" })} className="max-sm:hidden" /> : <Action label="Spam (!)" Icon={ShieldAlert} onClick={() => run({ type: "spam" })} className="max-sm:hidden" />}
         <Action label={`Déplacer${n} (V)`} Icon={FolderInput} onClick={move} className="max-md:hidden" />
-        <Action label="Marquer comme non lu (U)" Icon={MailOpen} onClick={() => run({ type: "seen", value: false })} className="max-sm:hidden" />
+        {junk ? <Action label="Pas un spam (!)" Icon={ShieldCheck} onClick={() => run({ type: "move", to: "INBOX" })} className="@max-[720px]:hidden" /> : <Action label="Spam (!)" Icon={ShieldAlert} onClick={() => run({ type: "spam" })} className="@max-[720px]:hidden" />}
+        <Action label="Marquer comme non lu (U)" Icon={MailOpen} onClick={() => run({ type: "seen", value: false })} className="@max-[720px]:hidden" />
+        <span className="mx-1.5 h-5 w-px bg-line max-md:hidden" />
         {sent ? (
           <WhenMenu kind="followup" title="Relance-moi sans réponse" onPick={(d) => void followUp(d)}>
             {(toggle, open) => <Action label="Relance-moi si pas de réponse" Icon={BellRing} onClick={toggle} active={open} />}
@@ -1369,24 +1398,28 @@ function Reader({
             </WhenMenu>
           )
         )}
-        {ai && !isDrafts && <Action label="Aide IA : résumé et brouillon de réponse" Icon={Sparkles} active={aiOpen} onClick={() => setAiOpen(!aiOpen)} />}
         <Action label={mail.flagged ? "Retirer le drapeau (S)" : "Signaler (S)"} Icon={Flag} active={mail.flagged} onClick={() => run({ type: "flagged", value: !mail.flagged })} />
-        <span className="mx-1 h-5 w-px bg-line max-md:hidden" />
+        {ai && !isDrafts && <Action label="Aide IA : résumé et brouillon de réponse" Icon={Sparkles} active={aiOpen} onClick={() => setAiOpen(!aiOpen)} />}
+        <span className="flex-1" />
+        {/* …answering, on the right, with the main action named. */}
         {isDrafts ? (
-          <button onClick={() => onCompose(composeFrom(mail, "draft", me))} className="press flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12.5px] font-medium text-accent-ink">
+          <button onClick={() => onCompose(composeFrom(mail, "draft", me))} className={cn("press flex h-8 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-medium", primaryClass)}>
             <PencilLine className="size-3.5" /> Reprendre
           </button>
         ) : (
           <>
-            <Action label="Répondre (R)" Icon={Reply} onClick={() => onCompose(composeFrom(mail, "reply", me))} className="max-md:hidden" />
+            <button onClick={() => onCompose(composeFrom(mail, "reply", me))} data-tip="Répondre (R)" aria-label="Répondre" className="press mr-0.5 flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 text-[12.5px] font-medium shadow-soft hover:border-ink/20 max-md:hidden">
+              <Reply className="size-4 text-ink-2" />
+              <span className="@max-[520px]:hidden">Répondre</span>
+            </button>
             <Action label="Répondre à tous (A)" Icon={ReplyAll} onClick={() => onCompose(composeFrom(mail, "replyAll", me))} className="max-md:hidden" />
             <Action label="Transférer (F)" Icon={Forward} onClick={() => onCompose(composeFrom(mail, "forward", me))} className="max-md:hidden" />
           </>
         )}
-        <span className="mx-1 h-5 w-px bg-line max-md:hidden" />
-        <Action label="Partager dans Lamio (L)" Icon={MessageSquareShare} onClick={() => setGateway("share")} className="max-sm:hidden" />
-        <Action label="Créer un ticket TickUp (T)" Icon={TicketPlus} onClick={() => setGateway("ticket")} className="max-sm:hidden" />
+        <Action label="Partager dans Lamio (L)" Icon={MessageSquareShare} onClick={() => setGateway("share")} className="@max-[720px]:hidden" />
+        <Action label="Créer un ticket TickUp (T)" Icon={TicketPlus} onClick={() => setGateway("ticket")} className="@max-[720px]:hidden" />
         <MoreActions
+          className="@min-[720px]:hidden"
           items={[
             junk ? { label: "Pas un spam", Icon: ShieldCheck, onClick: () => run({ type: "move", to: "INBOX" }) } : { label: "Spam", Icon: ShieldAlert, onClick: () => run({ type: "spam" }) },
             { label: "Marquer comme non lu", Icon: MailOpen, onClick: () => run({ type: "seen", value: false }) },
@@ -1407,8 +1440,8 @@ function Reader({
           }}
         />
       )}
-      <div className="scroll-thin flex-1 overflow-y-auto px-6 py-6 max-md:px-4">
-        <div className="mx-auto max-w-[720px]">
+      <div className="scroll-thin flex-1 overflow-y-auto px-8 pt-7 pb-10 max-md:px-4 max-md:pt-5">
+        <div className="rise mx-auto max-w-[720px]">
           {waiting && (
             <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[13px] text-accent">
               {waiting.kind === "snooze" ? <AlarmClock className="size-4" /> : <BellRing className="size-4" />}
@@ -1429,12 +1462,18 @@ function Reader({
               }}
             />
           )}
-          <h2 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">{mail.subject || "(sans objet)"}</h2>
+          {conversation && (
+            <p className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-ink-3">
+              <MessagesSquare className="size-3.5" />
+              Conversation · {members.length} mails
+            </p>
+          )}
+          <h2 className="font-display text-[32px] leading-[1.08] tracking-[-0.015em] [overflow-wrap:anywhere] max-md:font-sans max-md:text-[22px] max-md:leading-tight max-md:font-semibold max-md:tracking-[-0.01em]">{mail.subject || "(sans objet)"}</h2>
           {conversation ? (
             <ol className="mt-4 flex flex-col gap-2">
               {members.map((m) =>
                 m.folder === folder && m.uid === uid ? (
-                  <li key={keyOf(m)} className="rounded-xl border border-line-strong bg-surface p-4 max-md:p-3">
+                  <li key={keyOf(m)} className="rounded-2xl border border-line-strong bg-surface p-5 shadow-soft max-md:p-3">
                     <MailHead mail={mail} date />
                     {folder === "INBOX" && <SortBar mail={mail} onChange={(category) => setMail((m) => (m ? { ...m, category } : m))} />}
                     <MailBody mail={mail} onChange={setMail} />
@@ -1446,8 +1485,8 @@ function Reader({
             </ol>
           ) : (
             <>
-              <div className="mt-4">
-                <MailHead mail={mail} />
+              <div className="mt-5 border-b border-line pb-5">
+                <MailHead mail={mail} date />
                 {folder === "INBOX" && <SortBar mail={mail} onChange={(category) => setMail((m) => (m ? { ...m, category } : m))} />}
               </div>
               <MailBody mail={mail} onChange={setMail} />
@@ -1527,7 +1566,7 @@ function LaterPanel({ items, onClose, onChanged }: { items: MailLaterInfo[]; onC
 /** Important / Newsletters / Notifications above the list of the inbox, with their unread mails. */
 function InboxTabs({ tab, counts, onChange }: { tab: InboxTab; counts: Record<MailCategory, number> | null; onChange: (t: InboxTab) => void }) {
   return (
-    <div role="tablist" aria-label="Boîte triée" className="scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-line px-2 py-1.5 max-md:gap-2 max-md:px-4 max-md:pt-0 max-md:pb-2.5 max-md:[scrollbar-width:none]">
+    <div role="tablist" aria-label="Boîte triée" className="flex shrink-0 gap-3.5 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] max-md:gap-2 max-md:pt-0 max-md:pb-2.5">
       {TABS.map((t) => {
         const n = t.id !== "all" ? (counts?.[t.id] ?? 0) : 0;
         const on = t.id === tab;
@@ -1537,10 +1576,15 @@ function InboxTabs({ tab, counts, onChange }: { tab: InboxTab; counts: Record<Ma
             role="tab"
             aria-selected={on}
             onClick={() => onChange(t.id)}
-            className={cn("press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] whitespace-nowrap max-md:h-8 max-md:rounded-full max-md:px-3.5 max-md:text-[14px]", on ? "bg-accent-soft font-medium text-accent max-md:bg-accent max-md:text-accent-ink" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink max-md:bg-ink/[0.06]")}
+            // On a computer, tabs underlined like a document's; on a phone, pills within thumb's reach.
+            className={cn(
+              "relative flex h-10 shrink-0 items-center gap-1.5 text-[13px] whitespace-nowrap transition-colors max-md:h-8 max-md:rounded-full max-md:px-3.5 max-md:text-[14px]",
+              "md:after:absolute md:after:inset-x-0 md:after:bottom-[-1px] md:after:h-[2px] md:after:rounded-full md:after:transition-colors",
+              on ? "font-medium text-ink md:after:bg-accent max-md:bg-accent max-md:text-accent-ink" : "text-ink-3 hover:text-ink max-md:bg-ink/[0.06] max-md:text-ink-2",
+            )}
           >
             {t.label}
-            {n > 0 && <span className={cn("tabular rounded-full px-1.5 text-[11px] leading-[18px]", on ? "bg-accent text-accent-ink max-md:bg-accent-ink/20" : "bg-ink/[0.07] text-ink-2")}>{n}</span>}
+            {n > 0 && <span className={cn("tabular rounded-full px-1.5 text-[10.5px] leading-[17px] font-semibold", on ? "bg-accent text-accent-ink max-md:bg-accent-ink/20" : "bg-ink/[0.07] text-ink-2")}>{n}</span>}
           </button>
         );
       })}
@@ -1596,7 +1640,7 @@ function SortBar({ mail, onChange }: { mail: MailContent; onChange: (c: MailCate
           value={category}
           onChange={(e) => void move(e.target.value as MailCategory)}
           title={`Toujours ranger les mails de ${mail.from.address}`}
-          className="h-7 rounded-md border border-line-strong bg-surface px-1.5 text-[12.5px] text-ink"
+          className="select h-7 rounded-lg border border-line-strong bg-surface pl-2 text-[12.5px] font-medium text-ink shadow-soft"
         >
           {(Object.keys(CATEGORY_NAME) as MailCategory[]).map((c) => (
             <option key={c} value={c}>
@@ -1609,7 +1653,7 @@ function SortBar({ mail, onChange }: { mail: MailContent; onChange: (c: MailCate
         <button
           onClick={() => void leave()}
           disabled={busy}
-          className={cn("press flex h-7 items-center gap-1.5 rounded-md border px-2.5", confirm ? "border-danger/40 bg-danger/10 font-medium text-danger" : "border-line-strong bg-surface text-ink-2 hover:text-ink")}
+          className={cn("press flex h-7 items-center gap-1.5 rounded-lg border px-2.5", confirm ? "border-danger/40 bg-danger/10 font-medium text-danger" : "border-line-strong bg-surface text-ink-2 shadow-soft hover:text-ink")}
         >
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <MailX className="size-3.5" />}
           {confirm ? "Confirmer le désabonnement" : "Se désabonner"}
@@ -1631,7 +1675,11 @@ function MailHead({ mail, date }: { mail: Pick<MailSummary, "from" | "to" | "cc"
             <span className="font-semibold">{who(mail.from)}</span>
             {mail.from.name && mail.from.address && <span className="text-ink-3"> &lt;{mail.from.address}&gt;</span>}
           </span>
-          {date && <span className="tabular ml-auto shrink-0 text-[12px] text-ink-3">{new Date(mail.date).toLocaleString("fr-CH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+          {date && (
+            <span className="tabular ml-auto shrink-0 text-[12px] text-ink-3" title={new Date(mail.date).toLocaleString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}>
+              {new Date(mail.date).toLocaleString("fr-CH", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
         </p>
         {recipients.length > 0 && (
           <p className="truncate text-ink-3" title={recipients.map((r) => r.address).join(", ")}>
@@ -1659,7 +1707,7 @@ function ThreadItem({ summary, me }: { summary: MailSummary; me: string[] }) {
   }, [open, mail, summary.folder, summary.uid]);
 
   return (
-    <li className={cn("rounded-xl border border-line", open ? "bg-surface p-4 max-md:p-3" : "bg-surface-2/60 hover:border-line-strong")}>
+    <li className={cn("rounded-2xl border border-line transition-colors", open ? "bg-surface p-5 shadow-soft max-md:p-3" : "bg-surface-2/60 hover:border-line-strong hover:bg-surface")}>
       {open ? (
         <>
           <button onClick={() => setOpen(false)} className="w-full text-left" aria-expanded>
@@ -1703,15 +1751,16 @@ function MailBody({ mail, onChange }: { mail: MailContent; onChange: (mail: Mail
           {mail.attachmentList.map((a) => {
             const image = PREVIEW_IMAGES.has(a.type);
             const pdf = a.type === "application/pdf";
-            const Icon = image ? ImageIcon : pdf ? FileText : File;
             const label = (
               <>
-                <Icon className="size-4 shrink-0 text-ink-3" />
-                <span className="min-w-0 truncate">{a.name}</span>
-                {a.size > 0 && <span className="shrink-0 text-ink-3">{fileSize(a.size)}</span>}
+                <FileBadge name={a.name} mime={a.type} size="sm" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium leading-tight">{a.name}</span>
+                  {a.size > 0 && <span className="mt-0.5 block text-[11px] leading-tight text-ink-3">{fileSize(a.size)}</span>}
+                </span>
               </>
             );
-            const chip = "press flex max-w-[280px] items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-[12.5px] hover:border-line-strong";
+            const chip = "press flex w-[250px] max-w-full items-center gap-2.5 rounded-xl border border-line-strong bg-surface py-1.5 pr-3 pl-1.5 text-left text-[12.5px] shadow-soft hover:border-ink/20";
             return (
               <li key={a.part} className="flex items-center">
                 {image ? (
@@ -1729,7 +1778,7 @@ function MailBody({ mail, onChange }: { mail: MailContent; onChange: (mail: Mail
                   </a>
                 )}
                 {(image || pdf) && (
-                  <a href={attachmentUrl(mail, a)} download={a.name} aria-label={`Télécharger ${a.name}`} className="press flex self-stretch items-center rounded-r-lg border border-l-0 border-line bg-surface-2 px-2 text-ink-3 hover:border-line-strong hover:text-ink">
+                  <a href={attachmentUrl(mail, a)} download={a.name} aria-label={`Télécharger ${a.name}`} className="press flex self-stretch items-center rounded-r-xl border border-l-0 border-line-strong bg-surface px-2.5 text-ink-3 shadow-soft hover:text-ink">
                     <Download className="size-3.5" />
                   </a>
                 )}
@@ -1742,7 +1791,7 @@ function MailBody({ mail, onChange }: { mail: MailContent; onChange: (mail: Mail
       {mail.html && !asText ? (
         <div className="mt-6">
           {mail.remoteImages && !(showImages || mail.trusted) && (
-            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-ink-2">
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-ink-2">
               <ShieldAlert className="size-4 shrink-0 text-ink-3" />
               <span className="min-w-[12rem] flex-1">Images bloquées : elles peuvent dire à l&apos;expéditeur quand et où tu ouvres ce mail.</span>
               <button onClick={() => setShowImages(true)} className="press font-medium text-accent hover:underline">
@@ -1783,7 +1832,7 @@ function MailBody({ mail, onChange }: { mail: MailContent; onChange: (mail: Mail
 }
 
 /** On a phone, the less used actions of a mail live behind "…". */
-function MoreActions({ items }: { items: { label: string; Icon: typeof Reply; onClick: () => void }[] }) {
+function MoreActions({ items, className }: { items: { label: string; Icon: typeof Reply; onClick: () => void }[]; className?: string }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -1800,10 +1849,10 @@ function MoreActions({ items }: { items: { label: string; Icon: typeof Reply; on
     };
   }, [open]);
   return (
-    <div data-more-actions className="relative sm:hidden">
+    <div data-more-actions className={cn("relative", className)}>
       <Action label="Plus d'actions" Icon={MoreHorizontal} onClick={() => setOpen((o) => !o)} active={open} />
       {open && (
-        <div role="menu" className="absolute top-9 right-0 z-30 w-[220px] rounded-xl border border-line-strong bg-surface p-1 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.35)]">
+        <div role="menu" className="pop-in absolute top-9 right-0 z-30 w-[230px] rounded-[14px] border border-line-strong bg-surface p-1 shadow-pop">
           {items.map(({ label, Icon, onClick }) => (
             <button
               key={label}
@@ -1812,7 +1861,7 @@ function MoreActions({ items }: { items: { label: string; Icon: typeof Reply; on
                 setOpen(false);
                 onClick();
               }}
-              className="press flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] hover:bg-ink/[0.04]"
+              className="press flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] hover:bg-ink/[0.05] max-md:h-11 max-md:text-[15px]"
             >
               <Icon className="size-4 text-ink-3" />
               {label}
@@ -1826,7 +1875,7 @@ function MoreActions({ items }: { items: { label: string; Icon: typeof Reply; on
 
 function Action({ label, Icon, onClick, active, small, className }: { label: string; Icon: typeof Reply; onClick: () => void; active?: boolean; small?: boolean; className?: string }) {
   return (
-    <button onClick={onClick} aria-label={label} title={label} className={cn("press flex shrink-0 items-center justify-center rounded-lg hover:bg-ink/[0.05] hover:text-ink", small ? "size-7" : "size-8 max-md:size-10 max-md:text-accent", active ? "text-accent" : "text-ink-3", className)}>
+    <button onClick={onClick} aria-label={label} title={label} className={cn("press flex shrink-0 items-center justify-center rounded-lg hover:bg-ink/[0.06] hover:text-ink", small ? "size-7" : "size-8 max-md:size-10 max-md:text-accent", active ? "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent" : "text-ink-3", className)}>
       <Icon className={cn("size-4", !small && "max-md:size-5")} />
     </button>
   );
@@ -1941,19 +1990,20 @@ function ShortcutsHelp({ onClose }: { onClose: () => void }) {
 function EmptyReader({ count }: { count: number }) {
   return (
     <Centered>
-      <div className="flex flex-col items-center gap-3 text-center text-[13px] text-ink-3">
-        <Mail className="size-7" strokeWidth={1.4} />
-        <p>{count > 0 ? `${count} mail${count > 1 ? "s" : ""} non lu${count > 1 ? "s" : ""}.` : "Tout est lu."}</p>
-        <p className="flex items-center gap-1.5 text-[12px]">
-          <Kbd>J</Kbd>
-          <Kbd>K</Kbd>
-          pour passer d&apos;un mail à l&apos;autre
-        </p>
-        <p className="flex items-center gap-1.5 text-[12px]">
-          <Kbd>?</Kbd>
-          pour tous les raccourcis
-        </p>
-      </div>
+      <EmptyState icon={count > 0 ? <Mail className="size-6" strokeWidth={1.8} /> : <MailOpen className="size-6" strokeWidth={1.8} />} title={count > 0 ? `${count} mail${count > 1 ? "s" : ""} non lu${count > 1 ? "s" : ""}` : "Tout est lu"}>
+        <p>Choisis un mail dans la liste pour le lire ici.</p>
+        <div className="mt-4 flex flex-col items-center gap-2 text-[12px]">
+          <p className="flex items-center gap-1.5">
+            <Kbd>J</Kbd>
+            <Kbd>K</Kbd>
+            pour passer d&apos;un mail à l&apos;autre
+          </p>
+          <p className="flex items-center gap-1.5">
+            <Kbd>?</Kbd>
+            pour tous les raccourcis
+          </p>
+        </div>
+      </EmptyState>
     </Centered>
   );
 }

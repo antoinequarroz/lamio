@@ -3,7 +3,7 @@
 import { AtSign, CheckCircle2, ChevronDown, Loader2, Mail, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, Zap } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Button, Card, Field, inputClass } from "@/components/ui";
+import { Button, Card, CardTitle, Field, inputClass, selectClass } from "@/components/ui";
 import { useApp } from "@/lib/store";
 import type { MailAccountInfo, MailFolder, MailIdentity, MailNotify } from "@/lib/types";
 import { api, cn } from "@/lib/utils";
@@ -54,13 +54,9 @@ export function MailSettings() {
 
 function Title({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
-    <div>
-      <h2 className="flex items-center gap-2 text-[15px] font-medium">
-        <Mail className="size-4 text-accent" />
-        {children}
-      </h2>
-      {hint && <p className="mt-1 text-[13px] text-ink-3">{hint}</p>}
-    </div>
+    <CardTitle icon={<Mail />} hint={hint}>
+      {children}
+    </CardTitle>
   );
 }
 
@@ -100,7 +96,7 @@ function MailStatusCard({ account, folders, onEdit, onChange }: { account: MailA
       <Title hint={account.email}>Mails</Title>
       <div
         className={cn(
-          "flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-[13px]",
+          "flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-[13px]",
           account.status === "ok" && "border-line bg-surface-2",
           syncing && "border-line bg-surface-2",
           (account.status === "error" || account.status === "auth") && !syncing && "border-danger/30 bg-danger/5",
@@ -215,7 +211,7 @@ function IdentitiesField({ account }: { account: MailAccountInfo }) {
       <span id="mail-identities" className="text-[12px] font-medium text-ink-2">Autres adresses d&apos;envoi</span>
       <div className="flex flex-col gap-2">
         {list.map((x, n) => (
-          <div key={n} className="flex flex-col gap-1.5 rounded-lg border border-line p-2">
+          <div key={n} className="flex flex-col gap-1.5 rounded-xl border border-line p-2">
             <div className="flex flex-wrap gap-1.5">
               <input value={x.address} onChange={(e) => edit(n, { address: e.target.value })} placeholder="contact@postmelo.ch" aria-label="Adresse" type="email" className={cn(inputClass, "w-auto min-w-[170px] flex-[3] basis-0")} />
               <input value={x.name} onChange={(e) => edit(n, { name: e.target.value })} placeholder="Nom affiché (facultatif)" aria-label="Nom affiché" className={cn(inputClass, "w-auto min-w-[130px] flex-[2] basis-0 max-sm:order-last max-sm:basis-full")} />
@@ -267,14 +263,14 @@ function NotifyField({ initial }: { initial: MailNotify }) {
     // Not a <Field>: its <label> would pass every click inside to the first button.
     <div className="flex flex-col gap-1.5">
       <span className="text-[12px] font-medium text-ink-2">Notifier un nouveau mail</span>
-      <div role="radiogroup" aria-label="Notifier un nouveau mail" className="flex w-fit max-w-full flex-wrap rounded-lg border border-line-strong p-0.5">
+      <div role="radiogroup" aria-label="Notifier un nouveau mail" className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-[10px] bg-ink/[0.055] p-[3px]">
         {NOTIFY.map((o) => (
           <button
             key={o.value}
             role="radio"
             aria-checked={value === o.value}
             onClick={() => void pick(o.value)}
-            className={cn("press h-8 rounded-md px-3 text-[13px]", value === o.value ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-ink/[0.04]")}
+            className={cn("press h-8 rounded-[8px] px-3 text-[13px] transition-[background-color,color,box-shadow] duration-150", value === o.value ? "bg-surface font-medium text-ink shadow-[0_1px_2px_rgba(20,18,14,0.08),0_0_0_1px_rgba(20,18,14,0.04)]" : "text-ink-2 hover:text-ink")}
           >
             {o.label}
           </button>
@@ -355,7 +351,7 @@ function MailForm({ account, onDone, onCancel }: { account: MailAccountInfo | nu
               <input value={servers.imapHost} onChange={(e) => setServers({ ...servers, imapHost: e.target.value })} className={inputClass} />
             </Field>
             <Field label="Port">
-              <select value={servers.imapPort} onChange={(e) => setServers({ ...servers, imapPort: e.target.value })} className={inputClass}>
+              <select value={servers.imapPort} onChange={(e) => setServers({ ...servers, imapPort: e.target.value })} className={selectClass}>
                 <option value="993">993</option>
                 <option value="143">143</option>
               </select>
@@ -364,7 +360,7 @@ function MailForm({ account, onDone, onCancel }: { account: MailAccountInfo | nu
               <input value={servers.smtpHost} onChange={(e) => setServers({ ...servers, smtpHost: e.target.value })} className={inputClass} />
             </Field>
             <Field label="Port">
-              <select value={servers.smtpPort} onChange={(e) => setServers({ ...servers, smtpPort: e.target.value })} className={inputClass}>
+              <select value={servers.smtpPort} onChange={(e) => setServers({ ...servers, smtpPort: e.target.value })} className={selectClass}>
                 <option value="465">465</option>
                 <option value="587">587</option>
               </select>
