@@ -94,6 +94,15 @@ export function CallRinger() {
     };
   }, [calls, check]);
 
+  // The call I am in is settled here, whichever way I got into it (its card in the conversation,
+  // or my own call that the server answered with the one that rang for me): it rings no more, and
+  // is not said "missed" when its ring time is over. The server says so too ("answered"), but that
+  // event may be lost in a cut.
+  const inSlug = open?.slug;
+  useEffect(() => {
+    if (inSlug) drop(inSlug);
+  }, [inSlug, drop]);
+
   const accept = useCallback(
     async (r: RingingCall, video: boolean) => {
       const slug = r.call.slug;
