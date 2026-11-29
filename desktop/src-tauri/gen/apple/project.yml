@@ -45,6 +45,11 @@ targets:
       path: lamio_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        # Asked by iOS the first time a call starts.
+        NSCameraUsageDescription: "Lamio utilise la caméra pendant tes appels vidéo."
+        NSMicrophoneUsageDescription: "Lamio utilise le micro pendant tes appels."
+        # The sound of a call goes on when the app is in the background or the screen is locked.
+        UIBackgroundModes: [audio]
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -56,8 +61,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.4.0
-        CFBundleVersion: "0.4.0"
+        CFBundleShortVersionString: 0.5.0
+        CFBundleVersion: "0.5.0"
     entitlements:
       path: lamio_iOS/lamio_iOS.entitlements
       properties:
