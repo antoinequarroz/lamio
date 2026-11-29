@@ -50,6 +50,14 @@ export function ofName(name: string) {
   return /^(?:[aeiouàâäéèêëîïôöùûüh]|y(?![aeiouàâäéèêëîïôöùûü]))/i.test(n) ? `d'${n}` : `de ${n}`;
 }
 
+/**
+ * A person's name the way it enters a call: Alfred refuses < and >, control characters and more than
+ * 50 characters ("Léa <3" could never join). The call screen finds who is who by that same name.
+ */
+export function callName(name: string) {
+  return name.replace(/[<>]/g, "").replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim().slice(0, 50).trim() || "Invité";
+}
+
 /** A channel name the way it is stored: lowercase, no accents, dashes. */
 export function slugify(name: string) {
   return name
