@@ -462,7 +462,9 @@ describe("appels", () => {
     const dm = store.openDm(ana.id, bob.id).id;
     const first = store.addMessage({ conversationId: dm, userId: ana.id, body: "", fileIds: [], call: { slug: "aaaa-aaaa-2222", title: "Ana · Bob", video: false } })!;
     const now = Date.parse(first.createdAt);
-    expect(store.ringingCalls(bob.id, now + 1000)).toEqual([{ call: { slug: "aaaa-aaaa-2222", title: "Ana · Bob", video: false }, conversationId: dm, messageId: first.id, fromId: ana.id, at: first.createdAt }]);
+    expect(store.ringingCalls(bob.id, now + 1000)).toEqual([{ call: { slug: "aaaa-aaaa-2222", title: "Ana · Bob", video: false }, conversationId: dm, messageId: first.id, fromId: ana.id, at: first.createdAt, ringsFor: store.RING_MS - 1000 }]);
+    // Le temps qu'il lui reste à sonner est compté par le serveur (l'horloge d'un appareil peut être fausse), jamais négatif.
+    expect(store.ringingCalls(bob.id, now + store.RING_MS - 1)[0].ringsFor).toBe(1);
     // Pas pour celle qui appelle, ni pour quelqu'un d'autre.
     expect(store.ringingCalls(ana.id, now + 1000)).toEqual([]);
     expect(store.ringingCalls(cleo.id, now + 1000)).toEqual([]);

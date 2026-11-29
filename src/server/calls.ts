@@ -13,7 +13,7 @@ import type { PushAlert } from "./push/alert";
  * those seconds only means a call may ring a little longer.
  */
 
-type Ring = { until: number; cancelled: boolean; done: Set<string>; answeredAt: number | null };
+type Ring = { until: number; cancelled: boolean; done: Set<string>; declined: Set<string>; answeredAt: number | null };
 const globalForCalls = globalThis as unknown as { __rings?: Map<string, Ring> };
 const rings = (globalForCalls.__rings ??= new Map<string, Ring>());
 
@@ -23,7 +23,7 @@ const KEEP_MS = 2 * RING_MS;
 function ringOf(slug: string, nowMs: number): Ring {
   for (const [s, r] of rings) if (r.until <= nowMs) rings.delete(s);
   let ring = rings.get(slug);
-  if (!ring) rings.set(slug, (ring = { until: nowMs + KEEP_MS, cancelled: false, done: new Set(), answeredAt: null }));
+  if (!ring) rings.set(slug, (ring = { until: nowMs + KEEP_MS, cancelled: false, done: new Set(), declined: new Set(), answeredAt: null }));
   return ring;
 }
 
@@ -47,6 +47,19 @@ export function callCancelled(slug: string, nowMs = Date.now()): boolean {
 /** This person answered the call or declined it, on one of their devices: it stops ringing on the others. */
 export function settleCall(slug: string, userId: string, nowMs = Date.now()) {
   ringOf(slug, nowMs).done.add(userId);
+}
+
+/** This person declined the call: remembered for the caller's screen, which may ask after the event went by. */
+export function declineCall(slug: string, userId: string, nowMs = Date.now()) {
+  const ring = ringOf(slug, nowMs);
+  ring.done.add(userId);
+  ring.declined.add(userId);
+}
+
+/** Who declined a call that can still ring. */
+export function callDeclined(slug: string, nowMs = Date.now()): string[] {
+  const ring = rings.get(slug);
+  return ring && ring.until > nowMs ? [...ring.declined] : [];
 }
 
 /** This person entered the call: it has been answered. */

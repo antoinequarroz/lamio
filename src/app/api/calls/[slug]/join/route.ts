@@ -20,6 +20,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   if (callCancelled(slug)) return fail("L'appel est terminé.", 410);
   try {
     const entry = await callEntry(slug, me.name);
+    // The hang-up may have crossed this answer while Alfred was asked: nobody is coming.
+    if (callCancelled(slug)) return fail("L'appel est terminé.", 410);
     // The person who started the call enters it this way too, and that is not an answer.
     if (callStartedBy(slug, me.id)) settleCall(slug, me.id);
     else answerCall(slug, me.id);

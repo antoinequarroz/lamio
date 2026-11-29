@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { setAppBadge } from "./notifications";
 import { toast } from "sonner";
-import type { AppState, CallEntry, CallInfo, Conversation, Message, ServerEvent, User } from "./types";
+import type { AppState, CallEntry, CallInfo, Conversation, ServerEvent, StartedCall, User } from "./types";
 import { api, APP_NAME } from "./utils";
 
 /** What a conversation view hears: server events, plus "resync" after the connection came back. */
@@ -87,13 +87,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (conversationId, video) => {
       if (inCall.current) return void toast("Tu es déjà en appel", { id: "in-call", description: "Quitte l'appel en cours pour en lancer un autre." });
       try {
-        const m = await api<Message & { rings?: string[] }>(`/api/conversations/${conversationId}/call`, { method: "POST", json: { video } });
-        if (m.call) await joinCall(m.call, { video, conversationId, rings: m.rings ?? [] });
+        // The server took my entry before it rang anyone: the call screen opens with it.
+        inCall.current = true;
+        const started = await api<StartedCall>(`/api/conversations/${conversationId}/call`, { method: "POST", json: { video } });
+        setCall({ slug: started.call.slug, title: started.call.title, video, entry: started.entry, conversationId, rings: started.rings });
+        toast.dismiss(`call:${started.call.slug}`);
       } catch (err) {
+        inCall.current = false;
         toast.error((err as Error).message);
       }
     },
-    [joinCall],
+    [],
   );
   const leaveCall = useCallback(() => {
     inCall.current = false;
