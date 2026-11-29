@@ -96,9 +96,15 @@ mod tests {
             "/a'b",
             "/a`b",
             "/a\\b",
+            "/\\evil.example",
             "/a\nb",
+            "/a\rb",
+            "/a\0b",
             "/a\u{2028}b",
+            "/a\u{2029}b",
             "/a<b",
+            "/</script><script>alert(1)</script>",
+            "/a${b}",
             "/a;b",
             "/a#b",
             "/a(b)",
@@ -130,6 +136,19 @@ mod tests {
             script("/mail?m=42").as_deref(),
             Some("window.__LAMIO_OPEN__ = \"/mail?m=42\"; window.dispatchEvent(new Event(\"lamio-open\"));")
         );
+    }
+
+    #[test]
+    fn an_encoded_quote_stays_text() {
+        // Percent-encoded, a quote or a line break is plain text in the string: nothing decodes it.
+        for path in ["/a%22b", "/a%27%5C", "/a%0Ab", "/%2F%2Fevil.example"] {
+            assert_eq!(
+                script(path),
+                Some(format!(
+                    "window.__LAMIO_OPEN__ = \"{path}\"; window.dispatchEvent(new Event(\"lamio-open\"));"
+                ))
+            );
+        }
     }
 
     #[test]

@@ -77,6 +77,8 @@ mod push {
     static APP: OnceLock<AppHandle<Wry>> = OnceLock::new();
     /// The page of a touched notification, until a Lamio page has it.
     static OPEN: Mutex<Option<Waiting>> = Mutex::new(None);
+    /// True when the page now in the window arrived from Lamio's host.
+    static FROM_LAMIO: AtomicBool = AtomicBool::new(false);
     /// True while the window shows a loaded Lamio page (not the waiting page, not the sign-in).
     static ON_LAMIO: AtomicBool = AtomicBool::new(false);
 
@@ -112,10 +114,21 @@ mod push {
         }
     }
 
-    /// Told at each step of a page load (see `on_page_load` below). The page address alone would
-    /// not do: while a page loads, the window already gives the address it is going to.
-    pub fn set_on_lamio(loaded: bool) {
+    /// Told at each step of a page load (see `on_page_load` below): `on_lamio` says whether the
+    /// address the window gives at that step is Lamio's. True when a Lamio page has just finished
+    /// loading: the page of a notification that waits is for it.
+    /// That address is only surely the page's own when the page arrives. From the moment a page
+    /// starts to leave, the window gives the address it is going to, also when its own load ends
+    /// (the sign-in page that sends back to Lamio as it loads). So a page is Lamio's when it
+    /// arrived from Lamio and is still there once loaded.
+    pub fn page_load(on_lamio: bool, finished: bool) -> bool {
+        if !finished {
+            FROM_LAMIO.store(on_lamio, Ordering::Relaxed);
+        }
+        let loaded = finished && on_lamio && FROM_LAMIO.load(Ordering::Relaxed);
+        // False again as soon as another page arrives.
         ON_LAMIO.store(loaded, Ordering::Relaxed);
+        loaded
     }
 
     /// The script that opens the page that waits, for the Lamio page that is in the window now.
@@ -218,14 +231,18 @@ pub fn run() {
                     // development server on localhost.
                     let on_lamio = payload.url().scheme() != "tauri"
                         && payload.url().host_str().map(str::to_owned) == lamio;
-                    let loaded = on_lamio
-                        && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
-                    // False again as soon as another page starts to load.
-                    push::set_on_lamio(loaded);
-                    if loaded {
+                    let finished =
+                        matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
+                    // The token, as it always went. The page before Lamio may get it for nothing
+                    // when it is already on its way there: the Lamio page that follows gets it again.
+                    if on_lamio && finished {
                         if let Some(js) = push::script() {
                             let _ = window.eval(&js);
                         }
+                    }
+                    // The page of a notification only goes to a page that surely is Lamio's (see
+                    // `push::page_load`): unlike the token, it is not given again at each load.
+                    if push::page_load(on_lamio, finished) {
                         if let Some(js) = push::open_script() {
                             let _ = window.eval(&js);
                         }
