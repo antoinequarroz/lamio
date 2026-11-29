@@ -173,8 +173,9 @@ export type EventReminder = {
   start: string;
   end: string;
   allDay: boolean;
+  /** Its place as a notification prints it: one short line, without the link of its video room. */
   location: string;
-  /** Minutes left before it starts when this was sent (0: it starts now). */
+  /** Whole minutes left before it starts when this was sent (0: it starts now, or it lasts the whole day). */
   minutes: number;
   /** The slug of its video room in Alfred, when it has one: "Rejoindre" opens Lamio's call screen. */
   room: string | null;
@@ -182,9 +183,9 @@ export type EventReminder = {
 
 /** My choices for the calendar's reminders (kept on the server: they follow me from the Mac to the iPhone). */
 export type ReminderPrefs = {
-  /** Minutes before an event starts; null: no reminders. */
+  /** Minutes before an event starts (0: when it starts); null: no reminders at all. */
   lead: number | null;
-  /** Events that last the whole day are announced in the morning. */
+  /** Events that last the whole day are announced in the morning of their first day. */
   allDay: boolean;
   /** Calendars left out of the reminders. */
   muted: string[];

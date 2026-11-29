@@ -1,6 +1,7 @@
 /**
- * Runs once when the server starts: the plugged-in mailboxes start syncing, and server errors
- * start going to Orbi (the suite's monitoring, which speaks the Sentry protocol).
+ * Runs once when the server starts: the plugged-in mailboxes start syncing, the calendar's
+ * reminders start being watched, and server errors start going to Orbi (the suite's monitoring,
+ * which speaks the Sentry protocol).
  * Server side only: no page loads an extra script. Empty SENTRY_DSN = nothing is sent.
  */
 import type { Instrumentation } from "next";
@@ -12,6 +13,8 @@ export async function register() {
     await startErrorReporting();
     const { startAll } = await import("@/server/mail/service");
     startAll();
+    const { startReminders } = await import("@/server/reminders");
+    startReminders();
   }
 }
 
