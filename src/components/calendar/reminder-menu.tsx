@@ -83,6 +83,9 @@ export function ReminderMenu() {
   }, []);
 
   const load = useCallback(async () => {
+    // The saves on their way land first: read before them, the server would answer the choice they replace.
+    let pending: Promise<void> | undefined;
+    while (pending !== queue.current) await (pending = queue.current);
     const before = changes.current;
     try {
       const next = await api<Loaded>(ENDPOINT);
