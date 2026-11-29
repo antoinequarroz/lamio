@@ -1,0 +1,57 @@
+import type { CallStatus, Conversation } from "@/lib/types";
+
+/*
+ * The rules of the call screens that need no screen to be told: when a call that rings here is over,
+ * what the card of a call shows, where calls ring.
+ */
+
+/** How long a call rings (the server's RING_MS). */
+export const RING_MS = 45_000;
+/** When the ringing screen starts asking whether the caller is still there. */
+export const GRACE_MS = 8_000;
+/** Before that, an empty room says nothing: the caller of a first call takes a moment to get in. */
+export const EMPTY_MS = 15_000;
+
+/**
+ * A look at the state of a call that rings here: is it over? Called off by its caller, or a room
+ * that is closed: at once. An empty room: only when two looks in a row found it so (`empties`
+ * counts the looks before this one) and not in the first seconds, because the caller may still be
+ * on the way in and the room counts people a second or two late.
+ */
+export function ringLook(status: CallStatus, rangFor: number, empties: number): { over: boolean; empties: number } {
+  if (status.cancelled || (status.status !== "open" && status.status !== "upcoming")) return { over: true, empties: 0 };
+  const seen = status.live === 0 ? empties + 1 : 0;
+  return { over: seen >= 2 && rangFor >= EMPTY_MS, empties: seen };
+}
+
+/** Someone is in the call: calling back joins it instead of calling across it. */
+export const someoneIn = (status: CallStatus | null) => !!status && !status.cancelled && (status.live ?? 0) > 0;
+
+/**
+ * A call that rang out for me while others talk in it (a channel where someone else answered) is
+ * on, not missed. The person who called, alone and still waiting, is not a call that is on.
+ */
+export const othersTalk = (status: CallStatus | null) => !!status && !status.cancelled && (status.live ?? 0) > 1;
+
+/**
+ * An invitation (a public channel: nothing rings) is answered `after` it was heard: is the call worth
+ * entering? Someone is in it; or it has just been started, its caller still on the way in. Not a
+ * call that is over: its invitation may be touched hours later, in the notifications of the device.
+ */
+export const worthJoining = (status: CallStatus, after: number) => !status.cancelled && (status.status === "open" || status.status === "upcoming") && ((status.live ?? 0) > 0 || after < EMPTY_MS);
+
+/** Where a call rings (the server's ringAudience): a direct conversation, a private channel of 8 people at most. */
+export const ringsIn = (c: Pick<Conversation, "kind" | "private" | "memberIds"> | undefined) => !!c && (c.kind === "dm" || (c.private && (c.memberIds?.length ?? 0) <= 8));
+
+/**
+ * What the card of a call is: the call I am in, a call that is on (someone is in it, or it has just
+ * been started and may still ring), a call that is over, or one whose state is not known (not read
+ * yet, or the reading failed). Unknown is neither on nor over: it offers nothing, where "Rejoindre"
+ * would lead into an empty room and "Rappeler" would call across a call that is on.
+ */
+export function cardView(status: CallStatus | null, young: boolean, here: boolean): "here" | "on" | "over" | "unknown" {
+  if (here) return "here";
+  if (status === null) return young ? "on" : "unknown";
+  const open = status.status === "open" || status.status === "upcoming";
+  return open && (!!status.live || status.live === null || young) ? "on" : "over";
+}
