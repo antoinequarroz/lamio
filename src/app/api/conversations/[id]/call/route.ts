@@ -1,28 +1,44 @@
 import { NextResponse } from "next/server";
 import { AlfredError, callsConfigured, createCallRoom } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
-import { accessTo, addMessage, audienceOf, callTitle } from "@/server/db";
+import { accessTo, addMessage, audienceOf, callTitle, RING_MS, ringAudience } from "@/server/db";
 import { publish } from "@/server/events";
-import { fail, unauthorized } from "@/server/http";
+import { body, fail, unauthorized } from "@/server/http";
+import { pushAlert } from "@/server/push/alert";
 
 type Params = { params: Promise<{ id: string }> };
 
 /**
- * Starts a video call in a conversation: Alfred creates the room, and a message with the call's
- * card goes to the conversation, so everyone in it can join.
+ * Starts a call in a conversation, audio or video ({ video: false } for audio): Alfred creates the
+ * room, and a message with the call's card goes to the conversation, so everyone in it can join.
+ * In a direct conversation or a small private channel it rings, on the iPhone too.
  */
-export async function POST(_req: Request, { params }: Params) {
+export async function POST(req: Request, { params }: Params) {
   const me = await currentUser();
   if (!me) return unauthorized();
   if (!callsConfigured()) return fail("Les appels ne sont pas branchés", 404);
   const { id } = await params;
   if (!accessTo(id, me.id)) return fail("Conversation introuvable", 404);
+  const video = (await body(req)).video !== false;
   try {
     const room = await createCallRoom(callTitle(id, me.id));
-    const message = addMessage({ conversationId: id, userId: me.id, body: "", fileIds: [], call: room });
+    const message = addMessage({ conversationId: id, userId: me.id, body: "", fileIds: [], call: { ...room, video } });
     if (!message) return fail("Appel impossible", 500);
     publish({ type: "message", message }, audienceOf(id));
-    return NextResponse.json(message);
+    const ring = ringAudience(id, me.id);
+    if (ring.length) {
+      void pushAlert(ring, {
+        id: `call-${room.slug}`,
+        title: `${me.name} t'appelle`,
+        body: video ? "Appel vidéo dans Lamio. Touche pour répondre." : "Appel audio dans Lamio. Touche pour répondre.",
+        url: `/c/${id}`,
+        thread: "call",
+        urgent: true,
+        expiresAt: Date.now() + RING_MS,
+      });
+    }
+    // `rings`: who hears it ring, so the caller's screen says "Sonnerie" and not just "en attente".
+    return NextResponse.json({ ...message, rings: ring });
   } catch (err) {
     if (err instanceof AlfredError) return fail(err.message, err.status);
     throw err;

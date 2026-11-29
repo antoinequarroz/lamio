@@ -1,133 +1,150 @@
 "use client";
 
-import { Maximize2, Minimize2, PhoneOff, Video } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Phone, PhoneCall, PhoneMissed, Video } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { useApp } from "@/lib/store";
 import type { CallInfo, CallStatus } from "@/lib/types";
 import { api, cn } from "@/lib/utils";
+import { CallRinger } from "./call/incoming";
+import { unlockSound } from "./call/ring";
 import { Button } from "./ui";
+import "./call/call.css";
+
+// The call screen brings the video engine's client with it: loaded when a call opens, not with the app.
+const CallRoom = dynamic(() => import("./call/room"), {
+  ssr: false,
+  loading: () => (
+    <div className="call-dark fixed inset-3 z-50 flex items-center justify-center rounded-[22px] border border-line-strong bg-bg text-[14px] text-ink-2 max-md:inset-0 max-md:rounded-none">
+      Connexion à l&apos;appel…
+    </div>
+  ),
+});
 
 /**
- * The call window: Alfred's room page (its video engine, blur, screen sharing…) inside Lamio.
- * Large over the app, or small in a corner to keep writing while talking.
+ * Calls, everywhere in the app: the call I am in (Lamio's own call screen, large or reduced to a
+ * corner) and the calls that ring for me.
  */
 export function CallWindow() {
   const { call, leaveCall } = useApp();
-  const [small, setSmall] = useState(false);
-
-  useEffect(() => setSmall(false), [call?.url]);
-  if (!call) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-label={`Appel ${call.title}`}
-      className={cn(
-        "fixed z-50 flex flex-col overflow-hidden border border-line-strong bg-[#0f0f0e] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.55)] transition-[inset,width,height,border-radius] duration-300 ease-[var(--ease-out)]",
-        small ? "right-4 bottom-4 h-[300px] w-[420px] rounded-2xl max-md:right-2 max-md:bottom-2 max-md:h-[220px] max-md:w-[300px]" : "inset-3 rounded-2xl max-md:inset-0 max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
-      )}
-    >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-white/10 px-3 text-[13px] text-white/85">
-        <Video className="size-4 text-[#a488ff]" />
-        <span className="min-w-0 flex-1 truncate font-medium">{call.title}</span>
-        <button onClick={() => setSmall((s) => !s)} aria-label={small ? "Agrandir l'appel" : "Réduire l'appel"} title={small ? "Agrandir" : "Réduire"} className="press flex size-7 items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white">
-          {small ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
-        </button>
-        <button onClick={leaveCall} className="press flex h-7 items-center gap-1.5 rounded-md bg-[#dc3a2f] px-2.5 text-[12px] font-medium text-white hover:brightness-110">
-          <PhoneOff className="size-3.5" />
-          Quitter
-        </button>
-      </div>
-      {/* The room is Alfred's: camera, microphone and screen sharing are allowed to it in this window. */}
-      <iframe key={call.url} src={call.url} title={`Appel ${call.title}`} allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write" className="min-h-0 w-full flex-1 border-0 bg-[#0f0f0e]" />
-    </div>
+    <>
+      <CallRinger />
+      {call && <CallRoom key={call.slug} call={call} onLeave={leaveCall} />}
+    </>
   );
 }
 
-/** How often a call card asks Alfred whether the call is still on. */
+/** How often a call card asks whether the call is still on: while it is, then now and then. */
 const STATUS_MS = 20_000;
+const QUIET_MS = 60_000;
+/** A call nobody is in is over once it has had the time to ring. */
+const RANG_MS = 60_000;
 /** A call card older than this stops asking: the room of an instant call lasts 12 hours. */
 const LIVE_FOR_MS = 12 * 3_600_000;
 
-/** The card of a call in a conversation: who started it, whether it is on, and "Rejoindre". */
-export function CallCard({ call, createdAt }: { call: CallInfo; createdAt: string }) {
-  const { joinCall, call: open } = useApp();
+/** The card of a call in a conversation: audio or video, whether it is on, "Rejoindre" or "Rappeler". */
+export function CallCard({ call, createdAt, conversationId, mine }: { call: CallInfo; createdAt: string; conversationId: string; mine?: boolean }) {
+  const { joinCall, startCall, call: open, calls } = useApp();
   const recent = Date.now() - Date.parse(createdAt) < LIVE_FOR_MS;
   const [status, setStatus] = useState<CallStatus | null>(recent ? null : { status: "ended", live: null });
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const here = open?.slug === call.slug;
+  const video = call.video !== false;
+
+  const young = now - Date.parse(createdAt) < RANG_MS;
+  const roomOpen = status === null || status.status === "open" || status.status === "upcoming";
+  // On: someone is in it, or it has just been started (it may still be ringing), or I am in it.
+  const on = here || (roomOpen && (status === null || !!status.live || status.live === null || young));
 
   useEffect(() => {
     if (!recent) return;
     let stop = false;
-    const read = () => !document.hidden && api<CallStatus>(`/api/calls/${encodeURIComponent(call.slug)}`).then((s) => !stop && setStatus(s), () => undefined);
-    void read();
-    const timer = setInterval(read, STATUS_MS);
+    const read = () => {
+      setNow(Date.now());
+      if (!document.hidden) api<CallStatus>(`/api/calls/${encodeURIComponent(call.slug)}`).then((s) => !stop && setStatus(s), () => undefined);
+    };
+    read();
+    const timer = setInterval(read, on ? STATUS_MS : QUIET_MS);
     return () => {
       stop = true;
       clearInterval(timer);
     };
-  }, [call.slug, recent]);
+  }, [call.slug, recent, on, here]);
 
-  const on = status === null || status.status === "open" || status.status === "upcoming";
-  const here = open?.slug === call.slug;
-  const label = !on ? "Appel terminé" : status?.live ? `En cours · ${status.live} ${status.live > 1 ? "personnes" : "personne"}` : "Appel ouvert";
+  const label = here ? "Tu es dans l'appel" : !on ? (mine ? "Terminé" : "Appel terminé") : status?.live ? `En cours · ${status.live} ${status.live > 1 ? "personnes" : "personne"}` : young ? "Sonnerie…" : "Appel ouvert";
+  const Icon = !on ? (mine ? Phone : PhoneMissed) : video ? Video : PhoneCall;
 
   return (
-    <div className="mt-1 mb-1 flex max-w-[420px] items-center gap-3 rounded-xl border border-line bg-surface p-3 shadow-card">
-      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", on ? "bg-accent-soft text-accent" : "bg-ink/[0.06] text-ink-3")}>
-        <Video className="size-5" />
+    <div className={cn("mt-1 mb-1 flex max-w-[420px] items-center gap-3 rounded-2xl border p-3 shadow-card", on ? "border-accent/25 bg-[color-mix(in_oklab,var(--accent)_6%,var(--surface))]" : "border-line bg-surface")}>
+      <span className={cn("relative flex size-10 shrink-0 items-center justify-center rounded-full", on ? "bg-accent text-accent-ink" : "bg-ink/[0.06] text-ink-3")}>
+        <Icon className="size-[18px]" strokeWidth={2.2} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[13.5px] font-medium">Appel vidéo</p>
-        <p className={cn("flex items-center gap-1.5 text-[12px]", on && status?.live ? "text-ok" : "text-ink-3")}>
-          {on && !!status?.live && <span className="size-1.5 animate-pulse rounded-full bg-ok" />}
+        <p className="truncate text-[13.5px] font-medium">{video ? "Appel vidéo" : "Appel audio"}</p>
+        <p className={cn("flex items-center gap-1.5 text-[12px]", on && (status?.live || here) ? "text-ok" : "text-ink-3")}>
+          {on && (!!status?.live || here) && <span className="size-1.5 animate-pulse rounded-full bg-ok" />}
           {label}
         </p>
       </div>
-      {on && (
+      {on ? (
         <Button
           size="sm"
           variant={here ? "secondary" : "primary"}
-          disabled={busy || here}
+          disabled={busy || here || !!open}
           onClick={async (e) => {
             e.stopPropagation();
+            unlockSound();
             setBusy(true);
-            await joinCall(call.slug, call.title);
+            await joinCall(call, { conversationId });
             setBusy(false);
           }}
         >
-          {here ? "Ouvert" : "Rejoindre"}
+          {here ? "En cours" : "Rejoindre"}
         </Button>
+      ) : (
+        calls && (
+          <Button
+            size="sm"
+            disabled={busy || !!open}
+            onClick={async (e) => {
+              e.stopPropagation();
+              unlockSound();
+              setBusy(true);
+              await startCall(conversationId, video);
+              setBusy(false);
+            }}
+          >
+            Rappeler
+          </Button>
+        )
       )}
     </div>
   );
 }
 
-/** "Appeler" in a conversation's header: starts a call there and opens it. */
+/** In a conversation's header: start an audio call or a video call there, and enter it. */
 export function CallButton({ conversationId }: { conversationId: string }) {
-  const { calls, joinCall } = useApp();
-  const [busy, setBusy] = useState(false);
+  const { calls, startCall, call } = useApp();
+  const [busy, setBusy] = useState<"audio" | "video" | null>(null);
   if (!calls) return null;
+  const start = async (video: boolean) => {
+    unlockSound();
+    setBusy(video ? "video" : "audio");
+    await startCall(conversationId, video);
+    setBusy(null);
+  };
+  const button = "press flex h-8 w-9 items-center justify-center text-ink-2 outline-none hover:bg-ink/[0.05] hover:text-ink focus-visible:bg-ink/[0.07] disabled:pointer-events-none disabled:opacity-40 max-md:h-10 max-md:w-10 max-md:text-accent";
   return (
-    <Button
-      size="sm"
-      disabled={busy}
-      aria-label="Lancer un appel vidéo"
-      onClick={async () => {
-        setBusy(true);
-        try {
-          const m = await api<{ call: CallInfo | null }>(`/api/conversations/${conversationId}/call`, { method: "POST" });
-          if (m.call) await joinCall(m.call.slug, m.call.title);
-        } catch (err) {
-          toast.error((err as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <Video className="size-3.5" />
-      <span className="max-sm:hidden">Appeler</span>
-    </Button>
+    <div role="group" aria-label="Appeler" className="flex shrink-0 overflow-hidden rounded-lg border border-line-strong bg-surface shadow-card max-md:rounded-full max-md:border-0 max-md:bg-transparent max-md:shadow-none">
+      <button type="button" className={button} disabled={!!busy || !!call} onClick={() => void start(false)} aria-label="Appel audio" title="Appel audio">
+        <Phone className={cn("size-[15px] max-md:size-[21px]", busy === "audio" && "animate-pulse")} strokeWidth={2.1} />
+      </button>
+      <span className="w-px bg-line-strong max-md:hidden" aria-hidden />
+      <button type="button" className={button} disabled={!!busy || !!call} onClick={() => void start(true)} aria-label="Appel vidéo" title="Appel vidéo">
+        <Video className={cn("size-4 max-md:size-[23px]", busy === "video" && "animate-pulse")} strokeWidth={2.1} />
+      </button>
+    </div>
   );
 }

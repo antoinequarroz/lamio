@@ -96,7 +96,7 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
           )
         )}
 
-        {m.call && <CallCard call={m.call} createdAt={m.createdAt} />}
+        {m.call && <CallCard call={m.call} createdAt={m.createdAt} conversationId={m.conversationId} mine={mine} />}
 
         {m.files.length > 0 && (
           <div className="mt-1.5 mb-1 flex flex-wrap gap-2">

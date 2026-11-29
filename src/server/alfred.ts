@@ -179,11 +179,50 @@ export async function callStatus(slug: string, fetcher: Fetcher = fetch, env: Re
 
 /**
  * The address of the call for one person, in Alfred's room page, entering without waiting room.
- * It must be on Alfred's public address: the browser opens it in Lamio's call window.
+ * It must be on Alfred's public address: it is what "Ouvrir dans le navigateur" opens when Lamio's
+ * own call screen cannot be used.
  */
 export async function callPass(slug: string, name: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env) {
   const config = alfredConfig(env);
   const r = await call<{ url: string }>(`/api/v1/video/rooms/${encodeURIComponent(slug)}/passes`, fetcher, env, "POST", { name: name.slice(0, 50) });
   if (!config || typeof r.url !== "string" || !r.url.startsWith(`${config.url}/v/`)) throw new AlfredError("Réponse d'Alfred illisible", 502);
   return { url: r.url };
+}
+
+/** What Lamio's call screen needs to enter the room itself: the video server and a short-lived entry token. */
+export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
+
+/** Alfred's refusals at the door of a room, said as they are: full, ended, video server down, too many entries. */
+const ENTRY_REFUSALS = [400, 403, 404, 409, 410, 429, 503];
+
+/**
+ * Entering a call from Lamio's own call screen (no page of Alfred in between).
+ *
+ * Alfred keeps the engine: Lamio asks it for this person's pass, then trades the pass for what
+ * Alfred's own room page gets — the address of the video server (LiveKit) and an entry token that
+ * lasts two minutes, under the person's Lamio name and without waiting room. The browser then
+ * talks to the video server directly; Lamio's token of Alfred never leaves the server.
+ */
+export async function callEntry(slug: string, name: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env): Promise<CallEntry> {
+  const config = alfredConfig(env);
+  const { url: page } = await callPass(slug, name, fetcher, env);
+  const pass = new URL(page).searchParams.get("pass");
+  if (!config || !pass) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  let res: Response;
+  try {
+    // The room's public door: the pass is what opens it, Lamio's own token is not sent there.
+    res = await fetcher(`${config.apiUrl}/api/public/video/rooms/${encodeURIComponent(slug)}/join`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ pass }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    throw new AlfredError("Alfred ne répond pas pour l'instant", 502);
+  }
+  const data = (await res.json().catch(() => null)) as { url?: unknown; token?: unknown; quality?: unknown; error?: unknown; waiting?: unknown } | null;
+  if (!res.ok) throw new AlfredError(typeof data?.error === "string" ? data.error : `Alfred a répondu ${res.status}`, ENTRY_REFUSALS.includes(res.status) ? res.status : 502);
+  if (!data || typeof data.url !== "string" || !/^wss?:\/\/[^\s/]+/.test(data.url) || typeof data.token !== "string" || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(data.token)) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  return { url: data.url.replace(/\/+$/, ""), token: data.token, quality: data.quality === "eco" ? "eco" : "standard", page };
 }

@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mentionedIds } from "@/lib/mentions";
-import type { CallInfo, Conversation, FileInfo, Message, Role, SearchHit, User, Webhook } from "@/lib/types";
+import type { CallInfo, Conversation, FileInfo, Message, RingingCall, Role, SearchHit, User, Webhook } from "@/lib/types";
 
 export const dataDir = () => path.resolve(process.env.DATA_DIR ?? "./data");
 export const filesDir = () => path.join(dataDir(), "files");
@@ -540,7 +540,7 @@ function callOf(raw: string | null | undefined): CallInfo | null {
   if (!raw) return null;
   try {
     const c = JSON.parse(raw) as CallInfo;
-    return typeof c.slug === "string" && typeof c.title === "string" ? { slug: c.slug, title: c.title } : null;
+    return typeof c.slug === "string" && typeof c.title === "string" ? { slug: c.slug, title: c.title, ...(c.video === false && { video: false }) } : null;
   } catch {
     return null;
   }
@@ -602,6 +602,37 @@ export function callTitle(conversationId: string, userId: string): string {
 export function mayJoinCall(slug: string, userId: string): boolean {
   const rows = db().prepare("select conversation_id from messages where call is not null and json_extract(call, '$.slug') = ?").all(slug) as { conversation_id: string }[];
   return rows.some((r) => accessTo(r.conversation_id, userId) !== null);
+}
+
+/** A private channel larger than this does not ring: its call shows as an invitation, like in a public channel. */
+const RING_MAX = 8;
+/** How long a call rings. After that it is a missed call: its card stays in the conversation. */
+export const RING_MS = 45_000;
+
+/**
+ * Who a call started here rings, like a phone: the other person of a direct conversation, the
+ * members of a small private channel. A public channel rings nobody (its members get the invitation).
+ */
+export function ringAudience(conversationId: string, callerId: string): string[] {
+  const c = db().prepare("select kind, private from conversations where id = ?").get(conversationId) as { kind: string; private: number } | undefined;
+  if (!c || (c.kind === "channel" && !c.private)) return [];
+  const others = listMembers(conversationId).filter((id) => id !== callerId);
+  return c.kind === "dm" || others.length < RING_MAX ? others : [];
+}
+
+/** The calls ringing for this person right now (asked when the app opens: the live event may have been missed). */
+export function ringingCalls(userId: string, nowMs = Date.now()): RingingCall[] {
+  const since = new Date(nowMs - RING_MS).toISOString();
+  const rows = db().prepare("select id, conversation_id, user_id, created_at, call from messages where call is not null and created_at > ? and user_id != ? order by id desc limit 20").all(since, userId) as { id: number; conversation_id: string; user_id: string; created_at: string; call: string }[];
+  return rows.flatMap((r) => {
+    const call = callOf(r.call);
+    return call && ringAudience(r.conversation_id, r.user_id).includes(userId) ? [{ call, conversationId: r.conversation_id, messageId: r.id, fromId: r.user_id, at: r.created_at }] : [];
+  });
+}
+
+/** The conversations where this call was started (one, in practice), to tell their people about it. */
+export function callConversations(slug: string): string[] {
+  return (db().prepare("select distinct conversation_id from messages where call is not null and json_extract(call, '$.slug') = ?").all(slug) as { conversation_id: string }[]).map((r) => r.conversation_id);
 }
 
 /** The replies of a thread, oldest first. */

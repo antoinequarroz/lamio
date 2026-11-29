@@ -37,11 +37,17 @@ export type Message = {
   call: CallInfo | null;
 };
 
-/** A video call of a conversation. Its room lives in Alfred (the engine stays there). */
-export type CallInfo = { slug: string; title: string };
+/** A call of a conversation. Its room lives in Alfred (the engine stays there). `video` false: started as an audio call. */
+export type CallInfo = { slug: string; title: string; video?: boolean };
 
 /** What a call card shows, read from Alfred. */
 export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" | string; live: number | null };
+
+/** What Lamio's call screen needs to enter a room: the video server, a short-lived token, and the room's page in Alfred as a way out. */
+export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
+
+/** A call that is ringing for me: started by someone else, a moment ago, in a conversation that rings (direct or private). */
+export type RingingCall = { call: CallInfo; conversationId: string; messageId: number; fromId: string; at: string };
 
 export type Conversation = {
   id: string;
@@ -160,6 +166,8 @@ export type ServerEvent =
   | { type: "message-updated"; message: Message }
   | { type: "message-deleted"; conversationId: string; id: number; parentId: number | null }
   | { type: "refresh" }
+  /** Something happened to a call that rings: someone declined it, or I answered it on another device. */
+  | { type: "call"; slug: string; action: "declined" | "answered"; userId: string }
   /** My mailbox changed (new mails, flags, folders) or its connection status did. */
   | { type: "mail"; status: MailStatus; folders: string[]; live?: boolean; added?: MailSummary[]; alert?: MailSummary[]; sent?: { id: string; error?: string }; reminder?: MailReminder };
 

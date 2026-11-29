@@ -42,7 +42,8 @@ export function apnsToken(config: ApnsConfig, now = Date.now()): string {
   return jwt;
 }
 
-export type ApnsMessage = { token: string; payload: object; collapseId?: string };
+/** `expiresAt` (ms): Apple drops the notification if the phone could not be reached by then (a call that stopped ringing). */
+export type ApnsMessage = { token: string; payload: object; collapseId?: string; expiresAt?: number };
 export type ApnsResult = { token: string; status: number; reason?: string };
 
 /** Sends to several devices over one connection. Never throws: each result says what Apple answered. */
@@ -64,6 +65,7 @@ export async function sendApns(config: ApnsConfig, messages: ApnsMessage[]): Pro
               "apns-push-type": "alert",
               "apns-priority": "10",
               ...(m.collapseId && { "apns-collapse-id": m.collapseId.slice(0, 64) }),
+              ...(m.expiresAt && { "apns-expiration": String(Math.floor(m.expiresAt / 1000)) }),
             });
             let status = 0;
             let body = "";
