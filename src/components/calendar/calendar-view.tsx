@@ -2,19 +2,19 @@
 
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, ListFilter, Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { addDays, byStart, isoWeek, LIST_DAYS, loadRange, parseDay, sameDay, shift, startOfDay, upcoming, viewDays, viewTitle, type CalendarView as View } from "@/lib/calendar";
 import type { CalendarData, CalendarEvent, EventInput } from "@/lib/types";
 import { api, cn } from "@/lib/utils";
-import { Button, EmptyState, IconButton, Modal, primaryClass, Segmented } from "../ui";
+import { Button, EmptyState, IconButton, Modal, primaryClass, Segmented, selectClass } from "../ui";
 import { retime } from "./actions";
 import { Agenda } from "./agenda";
 import "./calendar.css";
 import { EventDetails } from "./event-details";
 import { EventDialog, type Draft } from "./event-dialog";
 import { MonthGrid } from "./month-grid";
-import { CalendarChecks, Popover, REACH, useIsPhone, useNow } from "./parts";
+import { CalendarChecks, closing, Popover, REACH, useIsPhone, useNow, type OpenEvent, type Point } from "./parts";
 import { PhoneMonth, WeekStrip } from "./phone";
 import { ReminderMenu } from "./reminder-menu";
 import { SidePanel } from "./side-panel";
@@ -24,6 +24,8 @@ import { TimeGrid } from "./time-grid";
 const REFRESH_MS = 60_000;
 const HIDDEN_KEY = "lamio.calendar.hidden";
 const VIEW_KEY = "lamio.calendar.view";
+/** The side panel shows when the tab is at least this wide: the views keep some 740 px beside it. */
+const PANEL_MIN_PX = 990;
 
 const VIEWS: { value: View; label: string; key: string }[] = [
   { value: "day", label: "Jour", key: "j" },
@@ -51,6 +53,14 @@ function store(key: string, value: unknown) {
 const isView = (v: unknown): v is View => VIEWS.some((x) => x.value === v);
 const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
+/**
+ * Whether something that has the keyboard is open over the view: a dialog, a menu, a popover. A
+ * window that only floats in a corner (a call that was reduced) does not count, unless the focus is in it.
+ */
+function overlayOpen() {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="menu"], [role="listbox"]')].some((el) => el.matches('[aria-modal], [data-popover], [role="menu"], [role="listbox"]') || el.contains(document.activeElement) || el.offsetWidth * el.offsetHeight > (window.innerWidth * window.innerHeight) / 2);
+}
+
 /** Where "Nouvel événement" starts: the next round hour today, 9:00 on another day. */
 function defaultStart(view: View, anchor: Date) {
   const now = new Date();
@@ -71,8 +81,8 @@ export function CalendarView() {
   const [chosen, setChosen] = useState<View | null>(() => readStored(VIEW_KEY, isView));
   // Nothing chosen yet: the list on a phone, the week on a computer. A week kept by a wide window shows as the list on a phone.
   const view: View = phone ? (chosen && chosen !== "week" ? chosen : "list") : (chosen ?? "week");
-  /** The day the view is on; on a phone, the selected day. */
-  const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
+  /** The day the view is on; on a phone, the selected day. A link to a day starts there: the month of today is not read for nothing. */
+  const [anchor, setAnchor] = useState(() => parseDay(params.get("d") ?? "") ?? startOfDay(new Date()));
   /** What was last read from Alfred, the period it covers and which read it was. */
   const [data, setData] = useState<CalendarData | null>(null);
   const [loaded, setLoaded] = useState<{ key: string; read: number } | null>(null);
@@ -81,11 +91,26 @@ export function CalendarView() {
   /** Calendars hidden in this browser. Null: nothing chosen here, Alfred's own choice is used. */
   const [hidden, setHidden] = useState<string[] | null>(() => readStored(HIDDEN_KEY, isIds));
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [details, setDetails] = useState<{ event: CalendarEvent; rect: DOMRect | null; from: HTMLElement | null } | null>(null);
-  /** The list of calendars, open from the toolbar (a narrow window, a phone): where its button is. */
-  const [filter, setFilter] = useState<{ rect: DOMRect; from: HTMLElement } | null>(null);
-  /** The events of the next seven days, for "À venir": the main view can be on another period. */
-  const [soon, setSoon] = useState<CalendarEvent[] | null>(null);
+  /** The event whose details are open, what was clicked to open them and where. */
+  const [details, setDetails] = useState<{ event: CalendarEvent; from: HTMLElement | null; point: Point | null } | null>(null);
+  /** The list of calendars, open from the toolbar (a narrow window, a phone): its button. */
+  const [filter, setFilter] = useState<HTMLElement | null>(null);
+  /** The events of the next seven days, for "À venir": the main view can be on another period. Null until read, "failed" when the first read did not come. */
+  const [soon, setSoon] = useState<CalendarEvent[] | "failed" | null>(null);
+  /** Bumped when the main view is told where to go: the mini month comes back to it, even when the day is the same. */
+  const [follow, setFollow] = useState(0);
+  /** Wide enough for the side panel (the tab is measured, not the window: the app's own sidebar can be folded). */
+  const root = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => setWide(el.clientWidth >= PANEL_MIN_PX);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   /** An event to open once it is read (a reminder's link), and the read it must be newer than. */
   const [wanted, setWanted] = useState<{ key: string; after: number } | null>(null);
   /** Bumped to read everything again (after a change). */
@@ -137,14 +162,15 @@ export function CalendarView() {
   }, [load, rangeKey, turn]);
 
   useEffect(() => {
-    // The side panel is not on a phone.
-    if (phone) return;
+    // "À venir" is in the side panel: nothing to read when it does not show.
+    if (!wide) return;
     const read = async () => {
       const from = startOfDay(new Date());
       try {
         setSoon((await api<CalendarData>(`/api/calendar?${new URLSearchParams({ start: from.toISOString(), end: addDays(from, 7).toISOString() })}`)).events);
       } catch {
-        // The main view says when Alfred does not answer.
+        // The main view says when Alfred does not answer; what was read before stays.
+        setSoon((s) => s ?? "failed");
       }
     };
     void read();
@@ -155,7 +181,7 @@ export function CalendarView() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [phone, turn]);
+  }, [wide, turn]);
 
   const calendars = useMemo(() => data?.calendars ?? [], [data]);
   const hiddenIds = useMemo(() => new Set(hidden ?? calendars.filter((c) => !c.visible).map((c) => c.id)), [hidden, calendars]);
@@ -166,11 +192,14 @@ export function CalendarView() {
   /** Where a new event goes unless the form says otherwise: the first calendar that shows and can be written. */
   const newCalendar = writableCalendars.find((c) => !hiddenIds.has(c.id)) ?? writableCalendars[0];
   const alfredUrl = data?.alfredUrl ?? "";
-  const known = useMemo(() => (loaded?.key === rangeKey ? { start: new Date(rangeKey.split("/")[0]), end: new Date(rangeKey.split("/")[1]), events } : null), [loaded, rangeKey, events]);
-  const next = useMemo(() => (soon ? upcoming(soon.filter((e) => !hiddenIds.has(e.calendarId)), now) : null), [soon, hiddenIds, now]);
+  /** The period on screen is not read yet: what shows comes from the one before, and may not cover it. */
+  const pending = loaded?.key !== rangeKey;
+  /** The period the main view reads (asked for, or read already) and its events once read: the mini month takes its dots from them. */
+  const main = useMemo(() => ({ start: new Date(rangeKey.split("/")[0]), end: new Date(rangeKey.split("/")[1]), events: pending ? null : events }), [rangeKey, pending, events]);
+  const next = useMemo(() => (Array.isArray(soon) ? upcoming(soon.filter((e) => !hiddenIds.has(e.calendarId)), now) : soon), [soon, hiddenIds, now]);
 
   /** The events of another period, for the dots of the mini month when it browses away. */
-  const readEvents = useCallback(async (start: Date, end: Date) => (await api<CalendarData>(`/api/calendar?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`)).events.filter((e) => !hiddenIds.has(e.calendarId)), [hiddenIds]);
+  const readEvents = useCallback(async (start: Date, end: Date) => (await api<CalendarData>(`/api/calendar?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`)).events, []);
 
   /** Everything is read again; the other periods kept are forgotten, the change may touch them. */
   const refresh = useCallback(() => {
@@ -196,7 +225,10 @@ export function CalendarView() {
     setChosen(v);
     store(VIEW_KEY, v);
   }, []);
-  const goTo = useCallback((day: Date) => setAnchor(startOfDay(day)), []);
+  const goTo = useCallback((day: Date) => {
+    setAnchor(startOfDay(day));
+    setFollow((n) => n + 1);
+  }, []);
   const openDay = (day: Date) => {
     goTo(day);
     pickView("day");
@@ -212,10 +244,10 @@ export function CalendarView() {
     [canWrite, newCalendar],
   );
 
-  const open = useCallback((event: CalendarEvent, from?: HTMLElement | null) => {
-    // An event being saved has no id yet: nothing to show or to edit.
-    if (!event.id) return;
-    setDetails({ event, rect: from?.getBoundingClientRect() ?? null, from: from ?? null });
+  const open = useCallback<OpenEvent>((event, from, at) => {
+    // An event being saved has no id yet: nothing to show or to edit. A press on the event whose details are open has just closed them.
+    if (!event.id || closing(from)) return;
+    setDetails({ event, from: from ?? null, point: at ?? null });
   }, []);
 
   /**
@@ -224,6 +256,8 @@ export function CalendarView() {
    */
   const change = async (event: CalendarEvent, start: Date, end: Date, said: string | null) => {
     const show = (s: string, e: string) => patch((list) => list.map((x) => (x.key === event.key ? { ...x, start: s, end: e } : x)));
+    // Its details, if they were open, are next to where it was.
+    setDetails(null);
     show(start.toISOString(), end.toISOString());
     try {
       await retime(event, start, end);
@@ -266,7 +300,7 @@ export function CalendarView() {
   useEffect(() => {
     if (!linkDay && !linkEvent) return;
     const day = linkDay ? parseDay(linkDay) : null;
-    if (day) setAnchor(day);
+    if (day) goTo(day);
     if (linkEvent) {
       setDraft(null);
       setDetails(null);
@@ -275,7 +309,7 @@ export function CalendarView() {
       setTurn((t) => t + 1);
     }
     router.replace("/calendar");
-  }, [linkDay, linkEvent, router]);
+  }, [linkDay, linkEvent, router, goTo]);
 
   useEffect(() => {
     if (!wanted || !data) return;
@@ -284,13 +318,13 @@ export function CalendarView() {
       // Next to the event when the view shows it, in the middle of the window otherwise.
       const el = document.querySelector<HTMLElement>(`[data-event="${CSS.escape(event.key)}"]`);
       el?.scrollIntoView({ block: "center" });
-      // Two frames later: the grid has scrolled, and its scroll does not close the popover that opens.
+      // Two frames later: the grid has scrolled and the popover opens where the event now is.
       // The link is only forgotten then: forgetting it now would run this cleanup and cancel the frames.
       let frame = requestAnimationFrame(
         () =>
           (frame = requestAnimationFrame(() => {
             setWanted(null);
-            setDetails({ event, rect: el?.getBoundingClientRect() ?? null, from: el });
+            setDetails({ event, from: el, point: null });
           })),
       );
       return () => cancelAnimationFrame(frame);
@@ -300,7 +334,7 @@ export function CalendarView() {
     }
   }, [wanted, data, loaded, rangeKey]);
 
-  const today = useCallback(() => setAnchor(startOfDay(new Date())), []);
+  const today = useCallback(() => goTo(new Date()), [goTo]);
   const step = useCallback((by: -1 | 1) => setAnchor((a) => shift(view, a, by)), [view]);
   // On a phone the anchor is the selected day, whatever the view.
   const add = useCallback(() => create(defaultStart(phone ? "day" : view, anchor)), [create, phone, view, anchor]);
@@ -310,9 +344,10 @@ export function CalendarView() {
   const busy = !!draft || !!details || !!filter;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (busy || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (busy || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable]") || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      // A box that is ticked is not a field one types in: the keys stay the view's after a calendar is shown or hidden.
+      if (target?.closest('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable]') || overlayOpen()) return;
       const key = e.key.toLowerCase();
       const to = (phone ? PHONE_VIEWS : VIEWS).find((v) => v.key === key);
       if (to) pickView(to.value);
@@ -339,106 +374,123 @@ export function CalendarView() {
   ) : view === "month" && !phone ? (
     <MonthGrid anchor={anchor} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} onDay={openDay} onCreate={canWrite ? (d) => create(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9)) : undefined} />
   ) : view === "month" ? (
-    <Agenda from={anchor} days={1} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} phone onCreate={canWrite ? add : undefined} />
+    <Agenda from={anchor} days={1} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} pending={pending} onOpen={open} phone onCreate={canWrite ? add : undefined} />
   ) : view === "list" ? (
-    <Agenda from={anchor} days={LIST_DAYS} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={open} phone={phone} onCreate={canWrite ? add : undefined} />
+    <Agenda from={anchor} days={LIST_DAYS} events={events} calendars={calendarById} now={now} alfredUrl={alfredUrl} pending={pending} onOpen={open} phone={phone} onCreate={canWrite ? add : undefined} />
   ) : (
     <TimeGrid days={viewDays(view, anchor)} events={events} calendars={calendarById} now={now} canWrite={canWrite} alfredUrl={alfredUrl} phone={phone} onOpen={open} onDay={openDay} onCreate={create} onDraw={(start, end) => void draw(start, end)} drawColor={newCalendar?.color} onMove={(e, start) => void change(e, start, new Date(start.getTime() + Date.parse(e.end) - Date.parse(e.start)), "Événement déplacé")} onResize={(e, end) => void change(e, new Date(e.start), end, "Durée modifiée")} />
   );
 
   const trouble = error && data && <p className="shrink-0 border-t border-line bg-[color-mix(in_oklab,var(--danger)_8%,transparent)] px-5 py-2 text-[12.5px] text-danger max-md:px-4 max-md:text-[13.5px]">{error}</p>;
   const checks = <CalendarChecks calendars={calendars} hidden={hiddenIds} onToggle={toggleCalendar} />;
-  const toggleFilter = (e: React.MouseEvent<HTMLElement>) => setFilter(filter ? null : { rect: e.currentTarget.getBoundingClientRect(), from: e.currentTarget });
+  // A press on the button of the open list has just closed it.
+  const toggleFilter = (e: React.MouseEvent<HTMLElement>) => !closing(e.currentTarget) && setFilter(filter ? null : e.currentTarget);
+  /** Until the first read says otherwise, the controls that write keep their place: nothing moves when the events arrive. */
+  const mayWrite = !data || canWrite;
+  const reading = data && !canWrite;
 
   return (
     <>
-      {phone ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <header className="shrink-0 px-4 pt-3 pb-2.5">
-            <div className="flex min-h-10 items-center gap-1.5">
-              <h1 className="min-w-0 flex-1 truncate font-display text-[31px] leading-[1.05] tracking-[-0.01em] first-letter:uppercase" aria-live="polite">
-                {anchor.toLocaleDateString("fr-CH", { month: "long" })} <span className="text-ink-3">{anchor.getFullYear()}</span>
-              </h1>
-              {loading && <span className="mr-1 size-1.5 animate-pulse rounded-full bg-accent" role="status" aria-label="Chargement" />}
-              <ReminderMenu />
-              {canWrite && (
-                <button onClick={add} aria-label="Nouvel événement" className={cn("press ml-1 flex size-10 shrink-0 items-center justify-center rounded-full", REACH, primaryClass)}>
-                  <Plus className="size-5" strokeWidth={2.4} />
-                </button>
-              )}
-            </div>
-            <div className="mt-3 flex min-h-10 items-center gap-2">
-              <Segmented label="Vue" value={view} onChange={pickView} options={PHONE_VIEWS} className="shrink-0 flex-nowrap [&>button]:relative [&>button]:h-9 [&>button]:px-3 [&>button]:text-[14px] [&>button]:before:absolute [&>button]:before:inset-x-0 [&>button]:before:-inset-y-1" />
-              <span className="flex-1" />
-              {!sameDay(anchor, now) && (
-                <button onClick={today} className={cn("press h-9 shrink-0 rounded-full bg-accent-soft px-3 text-[14px] font-medium text-accent", REACH)}>
-                  Aujourd&apos;hui
-                </button>
-              )}
-              {calendars.length > 0 && (
-                <IconButton label="Calendriers" active={!!filter} onClick={toggleFilter} className={cn("size-10 rounded-full", REACH)}>
+      <div ref={root} className={cn("flex min-h-0 flex-1", phone && "flex-col")}>
+        {phone ? (
+          <>
+            <header className="@container shrink-0 px-4 pt-3 pb-2.5">
+              <div className="flex min-h-10 items-center gap-1.5">
+                <h1 className="min-w-0 flex-1 truncate font-display text-[31px] leading-[1.05] tracking-[-0.01em] first-letter:uppercase" aria-live="polite">
+                  {anchor.toLocaleDateString("fr-CH", { month: "long" })} <span className="text-ink-3">{anchor.getFullYear()}</span>
+                </h1>
+                {loading && <span className="mr-1 size-1.5 shrink-0 animate-pulse rounded-full bg-accent" role="status" aria-label="Chargement" />}
+                {reading && <span className="shrink-0 rounded-full border border-line-strong px-2.5 py-1 text-[13px] text-ink-2">en lecture</span>}
+                <ReminderMenu />
+                {mayWrite && (
+                  <button onClick={add} disabled={!data} aria-label="Nouvel événement" className={cn("press ml-1 flex size-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40", REACH, primaryClass)}>
+                    <Plus className="size-5" strokeWidth={2.4} />
+                  </button>
+                )}
+              </div>
+              <div className="mt-3 flex min-h-10 items-center gap-2">
+                <Segmented label="Vue" value={view} onChange={pickView} options={PHONE_VIEWS} className="shrink-0 flex-nowrap [&>button]:relative [&>button]:h-9 [&>button]:px-3 [&>button]:text-[14px] [&>button]:before:absolute [&>button]:before:inset-x-0 [&>button]:before:-inset-y-1 @max-[334px]:[&>button]:px-2.5 @max-[322px]:[&>button]:px-2" />
+                <span className="flex-1" />
+                {!sameDay(anchor, now) && (
+                  <button onClick={today} aria-label="Aujourd'hui" className={cn("press h-9 shrink-0 rounded-full bg-accent-soft px-3 text-[14px] font-medium text-accent @max-[334px]:px-2.5", REACH)}>
+                    <span className="@max-[300px]:hidden">Aujourd&apos;hui</span>
+                    <span className="hidden @max-[300px]:inline">Auj.</span>
+                  </button>
+                )}
+                <IconButton label="Calendriers" active={!!filter} disabled={!calendars.length} onClick={toggleFilter} className={cn("size-10 rounded-full", REACH)}>
                   <ListFilter className="size-[19px]" />
                 </IconButton>
-              )}
-            </div>
-          </header>
-          {/* Both browse without the events (their dots come with them): they are there from the first frame. */}
-          {view === "month" ? <PhoneMonth anchor={anchor} now={now} events={events} calendars={calendarById} onPick={goTo} /> : <WeekStrip anchor={anchor} now={now} events={events} onPick={goTo} />}
-          {body}
-          {trouble}
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1">
-          <SidePanel anchor={anchor} view={view} now={now} known={known} read={readEvents} onPick={goTo} calendars={data ? calendars : null} calendarById={calendarById} hidden={hiddenIds} onToggle={toggleCalendar} soon={next} alfredUrl={alfredUrl} onOpen={open} />
-          <div className="@container flex min-w-0 flex-1 flex-col">
-            <div className="flex h-[60px] shrink-0 items-center gap-2 border-b border-line pr-4 pl-4">
-              <Button onClick={today} data-tip="Aujourd'hui (T)" className="h-8 px-3 text-[13px]">
-                Aujourd&apos;hui
-              </Button>
-              <div className="flex items-center">
-                <IconButton label="Précédent" shortcut="←" onClick={() => step(-1)}>
-                  <ChevronLeft className="size-[18px]" />
-                </IconButton>
-                <IconButton label="Suivant" shortcut="→" onClick={() => step(1)}>
-                  <ChevronRight className="size-[18px]" />
-                </IconButton>
               </div>
-              <h1 className="min-w-0 truncate font-display text-[25px] leading-none tracking-[-0.01em] first-letter:uppercase @max-[820px]:text-[21px]" aria-live="polite">
-                {viewTitle(view, anchor)}
-              </h1>
-              {(view === "week" || view === "day") && (
-                <span className="tabular mt-0.5 shrink-0 rounded-md bg-ink/[0.055] px-1.5 py-[3px] text-[11.5px] leading-none font-medium text-ink-2" aria-label={`Semaine ${isoWeek(anchor)}`}>
-                  S. {isoWeek(anchor)}
-                </span>
-              )}
-              {loading && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" role="status" aria-label="Chargement" />}
-              <span className="flex-1" />
-              {data && !canWrite && (
-                <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11.5px] text-ink-3" data-tip="Lamio ne peut pas écrire dans Alfred">
-                  en lecture
-                </span>
-              )}
-              <ReminderMenu />
-              {calendars.length > 0 && (
-                <IconButton label="Calendriers" active={!!filter} onClick={toggleFilter} className="min-[1100px]:hidden">
-                  <ListFilter className="size-4" />
-                </IconButton>
-              )}
-              <div data-tip="Changer de vue (J S M L)" className="shrink-0">
-                <Segmented label="Vue" value={view} onChange={pickView} options={VIEWS} className="flex-nowrap [&>button]:h-[26px] [&>button]:px-2.5 [&>button]:text-[12.5px]" />
-              </div>
-              {canWrite && (
-                <Button variant="primary" onClick={add} aria-label="Nouvel événement" data-tip="Nouvel événement (N)" className="h-8 shrink-0 px-3 text-[13px] @max-[900px]:w-8 @max-[900px]:px-0">
-                  <Plus className="size-4" strokeWidth={2.4} />
-                  <span className="@max-[900px]:hidden">Nouvel événement</span>
-                </Button>
-              )}
-            </div>
+            </header>
+            {/* Both browse without the events (their dots come with them): they are there from the first frame. */}
+            {view === "month" ? <PhoneMonth anchor={anchor} now={now} events={events} calendars={calendarById} onPick={goTo} /> : <WeekStrip anchor={anchor} now={now} events={events} onPick={goTo} />}
             {body}
             {trouble}
-          </div>
-        </div>
-      )}
+          </>
+        ) : (
+          <>
+            {wide && <SidePanel anchor={anchor} follow={follow} view={view} now={now} main={main} read={readEvents} stamp={turn} onPick={goTo} calendars={data ? calendars : null} failed={!data && !!error} calendarById={calendarById} hidden={hiddenIds} onToggle={toggleCalendar} soon={next} alfredUrl={alfredUrl} onOpen={open} />}
+            <div className="@container flex min-w-0 flex-1 flex-col">
+              {/* One row whatever the width, the title always whole: as the room goes, the button loses its words, the title takes its short form, the views become a menu. The widths leave room for the bell of the reminders. */}
+              <div className="flex h-[60px] shrink-0 items-center gap-2 border-b border-line px-4 @max-[560px]:gap-1.5 @max-[560px]:px-3">
+                <Button onClick={today} aria-label="Aujourd'hui" data-tip="Aujourd'hui (T)" className="h-8 shrink-0 px-3 text-[13px] @max-[640px]:px-2.5">
+                  <span className="@max-[640px]:hidden">Aujourd&apos;hui</span>
+                  <span className="hidden @max-[640px]:inline">Auj.</span>
+                </Button>
+                <div className="flex shrink-0 items-center">
+                  <IconButton label="Précédent" shortcut="←" onClick={() => step(-1)}>
+                    <ChevronLeft className="size-[18px]" />
+                  </IconButton>
+                  <IconButton label="Suivant" shortcut="→" onClick={() => step(1)}>
+                    <ChevronRight className="size-[18px]" />
+                  </IconButton>
+                </div>
+                <h1 className="min-w-0 truncate font-display text-[24px] leading-none tracking-[-0.01em] first-letter:uppercase @max-[860px]:text-[21px] @max-[560px]:text-[20px]" aria-live="polite">
+                  {/* Without the side panel the button of the calendars is in the row too: the short form comes sooner. */}
+                  <span className={wide ? "@max-[766px]:hidden" : "@max-[812px]:hidden"}>{viewTitle(view, anchor)}</span>
+                  <span className={cn("hidden", wide ? "@max-[766px]:inline" : "@max-[812px]:inline")}>{viewTitle(view, anchor, true)}</span>
+                </h1>
+                {(view === "week" || view === "day") && (
+                  <span className="tabular mt-0.5 shrink-0 rounded-md bg-ink/[0.055] px-1.5 py-[3px] text-[11.5px] leading-none font-medium text-ink-2 @max-[640px]:hidden" aria-label={`Semaine ${isoWeek(anchor)}`}>
+                    S. {isoWeek(anchor)}
+                  </span>
+                )}
+                {/* The sign of a read on its way sits in the free room of the row: it never pushes the title. */}
+                <span className="flex min-w-0 flex-1 items-center overflow-hidden">{loading && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" role="status" aria-label="Chargement" />}</span>
+                {reading && (
+                  <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11.5px] text-ink-3" data-tip="Lamio ne peut pas écrire dans Alfred">
+                    en lecture
+                  </span>
+                )}
+                <ReminderMenu />
+                {!wide && (
+                  <IconButton label="Calendriers" active={!!filter} disabled={!calendars.length} onClick={toggleFilter}>
+                    <ListFilter className="size-4" />
+                  </IconButton>
+                )}
+                <div data-tip="Changer de vue (J S M L)" className="shrink-0 @max-[760px]:hidden">
+                  <Segmented label="Vue" value={view} onChange={pickView} options={VIEWS} className="flex-nowrap [&>button]:h-[26px] [&>button]:px-2 [&>button]:text-[12.5px]" />
+                </div>
+                <select aria-label="Vue" value={view} onChange={(e) => isView(e.target.value) && pickView(e.target.value)} className={cn(selectClass, "hidden !h-8 !w-auto shrink-0 !pr-7 !pl-2.5 !text-[13px] font-medium @max-[760px]:block")}>
+                  {VIEWS.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+                {mayWrite && (
+                  <Button variant="primary" onClick={add} disabled={!data} aria-label="Nouvel événement" data-tip="Nouvel événement (N)" className={cn("h-8 shrink-0 text-[13px]", wide ? "px-3 @max-[925px]:w-8 @max-[925px]:px-0" : "w-8 !px-0")}>
+                    <Plus className="size-4" strokeWidth={2.4} />
+                    {wide && <span className="@max-[925px]:hidden">Nouvel événement</span>}
+                  </Button>
+                )}
+              </div>
+              {body}
+              {trouble}
+            </div>
+          </>
+        )}
+      </div>
 
       {filter &&
         (phone ? (
@@ -456,7 +508,7 @@ export function CalendarView() {
             </div>
           </Modal>
         ) : (
-          <Popover anchor={filter.rect} restore={filter.from} under label="Calendriers" onClose={() => setFilter(null)} className="w-[250px] p-1.5">
+          <Popover from={filter} under label="Calendriers" onClose={() => setFilter(null)} className="w-[250px] p-1.5">
             {checks}
             {alfredUrl && (
               <a href={alfredUrl} target="_blank" rel="noreferrer" className="mt-1 flex items-center gap-1 border-t border-line px-2 pt-2 pb-1 text-[12.5px] font-medium text-ink-3 hover:text-ink">
@@ -476,8 +528,8 @@ export function CalendarView() {
           video={data.video}
           editable={canWrite && !calendarById.get(shown.calendarId)?.readOnly}
           phone={phone}
-          anchor={details.rect}
-          restore={details.from}
+          from={details.from}
+          point={details.point}
           onClose={() => setDetails(null)}
           onEdit={() => {
             setDetails(null);

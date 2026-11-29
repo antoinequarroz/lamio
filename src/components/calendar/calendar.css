@@ -24,6 +24,35 @@
   }
 }
 
+/* The event whose details are open stays marked while they are: a block keeps its stronger tint and
+   gets a line of its colour around it, a row keeps the grey of the pointer. */
+.cal-tint[data-open] {
+  background: color-mix(in oklab, var(--c) var(--cal-mix-hover), var(--surface));
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--c) 70%, transparent);
+}
+.cal-row[data-open] {
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+/* Today's column is lightly washed with the accent, Saturday and Sunday barely greyed. On the dark
+   page the same share of colour does not show: it takes about twice as much. */
+.cal-today {
+  background-color: color-mix(in oklab, var(--accent) var(--cal-wash-today, 4.5%), transparent);
+}
+.cal-weekend {
+  background-color: color-mix(in oklab, var(--ink) var(--cal-wash-weekend, 1.8%), transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cal-hours {
+    --cal-wash-today: 9%;
+    --cal-wash-weekend: 3.6%;
+  }
+}
+:root[data-theme="dark"] .cal-hours {
+  --cal-wash-today: 9%;
+  --cal-wash-weekend: 3.6%;
+}
+
 /* The hours of a day (--hour: the height of one): a line under each hour, a fainter one at the half. */
 .cal-hours {
   background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in oklab, var(--line) 45%, transparent) 1px, transparent 1px);

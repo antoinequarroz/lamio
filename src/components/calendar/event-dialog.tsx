@@ -46,7 +46,7 @@ function initial(draft: Draft, alfredUrl: string) {
   return { title: e.title, calendarId: e.calendarId, allDay: false, startDay: dayKey(start), startTime: hm(start), endDay: dayKey(end), endTime: hm(end), repeat: e.repeat, ...texts };
 }
 
-/** Fields of the form: a little taller on a phone, and 16 px so that iOS does not zoom into them. */
+/** Fields of the form: a little taller on a phone, and 16 px so that iOS does not zoom into them (the hour fields are wider there for it: "05:00 PM" on a 12-hour system must show whole). */
 const field = cn(inputClass, "max-md:h-11 max-md:text-[16px]");
 const select = cn(selectClass, "max-md:h-11 max-md:text-[16px]");
 const big = "max-md:h-11 max-md:text-[15px]";
@@ -193,7 +193,7 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
                 <input
                   type="time"
                   step={300}
-                  className={cn(field, "!w-[124px] shrink-0 px-2")}
+                  className={cn(field, "!w-[124px] shrink-0 px-2 max-md:!w-[142px]")}
                   value={form.startTime}
                   aria-label="Heure de début"
                   onChange={(e) => {
@@ -211,7 +211,7 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
             <Field label="Fin">
               <div className="flex gap-1.5">
                 <input type="date" className={cn(field, "min-w-0 px-2", problem && "!border-danger/60")} value={form.endDay} min={form.startDay} onChange={(e) => parseDay(e.target.value) && set("endDay", e.target.value)} aria-invalid={!!problem} aria-describedby={problem ? "event-end-problem" : undefined} required />
-                {!form.allDay && <input type="time" step={300} className={cn(field, "!w-[124px] shrink-0 px-2", problem && "!border-danger/60")} value={form.endTime} aria-label="Heure de fin" aria-invalid={!!problem} onChange={(e) => e.target.value && set("endTime", e.target.value)} required />}
+                {!form.allDay && <input type="time" step={300} className={cn(field, "!w-[124px] shrink-0 px-2 max-md:!w-[142px]", problem && "!border-danger/60")} value={form.endTime} aria-label="Heure de fin" aria-invalid={!!problem} onChange={(e) => e.target.value && set("endTime", e.target.value)} required />}
               </div>
             </Field>
             {problem && (
@@ -247,14 +247,15 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
           <input className={field} value={form.location} maxLength={1000} onChange={(e) => set("location", e.target.value)} placeholder="Adresse, salle…" />
         </Field>
 
-        {video && !form.allDay && (
+        {/* An event that has a room shows it even where calls are not plugged in: it can be seen, and taken out. */}
+        {(video || !!form.room) && !form.allDay && (
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-ink-2">Visio</span>
             <div className={cn("flex min-h-10 items-center gap-2.5 rounded-lg border px-3 py-1 text-[13.5px] max-md:min-h-11 max-md:text-[15px]", hasRoom ? "border-accent/30 bg-accent-soft" : "border-line-strong bg-surface")}>
               <Video className={cn("size-4 shrink-0", hasRoom ? "text-accent" : "text-ink-3")} />
               {hasRoom ? (
                 <>
-                  <span className="min-w-0 flex-1 truncate font-medium">Visio Lamio ajoutée</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{video ? "Visio Lamio ajoutée" : "Visio ajoutée"}</span>
                   <Button type="button" size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, room: null, wantsRoom: false }))} className={cn("max-md:h-9 max-md:text-[14px]", REACH)}>
                     Retirer
                   </Button>
@@ -281,7 +282,8 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
         </Field>
 
         {!writable && <p className="text-[12.5px] text-ink-3">Lamio lit Alfred sans pouvoir y écrire : rien ne peut être enregistré d&apos;ici.</p>}
-        <div className="mt-1 flex items-center gap-2">
+        {/* On a phone the form can be taller than its sheet: its buttons stay in sight at the bottom, the fields scroll under them. */}
+        <div className="mt-1 flex items-center gap-2 max-md:sticky max-md:bottom-[calc(env(safe-area-inset-bottom)+20px)] max-md:z-10 max-md:-mx-5 max-md:border-t max-md:border-line max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:after:absolute max-md:after:inset-x-0 max-md:after:top-full max-md:after:h-[calc(env(safe-area-inset-bottom)+21px)] max-md:after:bg-surface">
           {event && writable && (
             <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy} className={big}>
               <Trash2 className="size-3.5" />

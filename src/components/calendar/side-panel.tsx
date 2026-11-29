@@ -8,40 +8,48 @@ import { cn } from "@/lib/utils";
 import { IconButton, Skeleton } from "../ui";
 import { CalendarChecks, colorOf, tinted, whereOf, type CalendarLookup, type OpenEvent } from "./parts";
 
-/** The events the main view has read, and the period they cover. */
-export type Known = { start: Date; end: Date; events: CalendarEvent[] };
+/** The period the main view reads, and its events once they are read (null while they are on their way). */
+export type MainPeriod = { start: Date; end: Date; events: CalendarEvent[] | null };
 
 /**
  * A compact month: six weeks from Monday, today filled, the day (or the week) the main view shows
- * marked, a dot under the days that have events. It follows the main view, and browses on its own
- * with its arrows; the events of a month the main view has not read are asked for (`read`).
+ * marked, a dot under the days that have events. It follows the main view (`follow` is bumped when
+ * that one is told where to go, even to the day it is on), and browses on its own with its arrows.
+ * Its dots come from what the main view reads when that covers its six weeks; otherwise it asks for
+ * its own events (`read`, again when `stamp` changes: something was written).
  */
-export function MiniMonth({ anchor, view, now, known, read, onPick }: { anchor: Date; view: CalendarView; now: Date; known: Known | null; read: (start: Date, end: Date) => Promise<CalendarEvent[]>; onPick: (d: Date) => void }) {
-  const [month, setMonth] = useState(() => addMonths(anchor, 0));
-  const anchorMonth = addMonths(anchor, 0).getTime();
-  useEffect(() => setMonth(new Date(anchorMonth)), [anchorMonth]);
+export function MiniMonth({ anchor, follow, view, now, main, read, stamp, hidden, onPick }: { anchor: Date; follow: number; view: CalendarView; now: Date; main: MainPeriod; read: (start: Date, end: Date) => Promise<CalendarEvent[]>; stamp: number; hidden: Set<string>; onPick: (d: Date) => void }) {
+  // The month it was browsed to with its arrows holds as long as the main view stays where it was.
+  // Read while rendering, not set by an effect: the month of the day before is never asked for by mistake.
+  const anchorTime = anchor.getTime();
+  const [own, setOwn] = useState<{ month: Date; at: number; follow: number } | null>(null);
+  const browsed = own && own.at === anchorTime && own.follow === follow ? own.month : null;
+  const month = useMemo(() => browsed ?? addMonths(new Date(anchorTime), 0), [browsed, anchorTime]);
+  const browse = (step: -1 | 1) => setOwn({ month: addMonths(month, step), at: anchorTime, follow });
 
   const days = useMemo(() => monthDays(month), [month]);
-  const from = days[0];
-  const covered = !!known && known.start <= from && addDays(from, 42) <= known.end;
+  const from = days[0].getTime();
+  // Asked for by the main view is enough: reading the same days a second time would bring nothing more.
+  const covered = main.start.getTime() <= from && addDays(days[0], 42).getTime() <= main.end.getTime();
   const [extra, setExtra] = useState<{ from: number; events: CalendarEvent[] } | null>(null);
   useEffect(() => {
     if (covered) return;
     let stale = false;
-    read(from, addDays(from, 42)).then(
-      (events) => !stale && setExtra({ from: from.getTime(), events }),
+    const start = new Date(from);
+    read(start, addDays(start, 42)).then(
+      (events) => !stale && setExtra({ from, events }),
       // The dots are a nicety: without them the month still browses.
       () => {},
     );
     return () => {
       stale = true;
     };
-  }, [covered, from, read]);
+  }, [covered, from, read, stamp]);
 
   const busy = useMemo(() => {
-    const events = covered ? known!.events : extra?.from === from.getTime() ? extra.events : [];
+    const events = covered ? (main.events ?? []) : extra?.from === from ? extra.events.filter((e) => !hidden.has(e.calendarId)) : [];
     return new Set(days.filter((d) => events.some((e) => happensOn(e, d))).map(dayKey));
-  }, [covered, known, extra, from, days]);
+  }, [covered, main, extra, from, days, hidden]);
 
   const week = view === "week" ? startOfWeek(anchor).getTime() : null;
 
@@ -51,10 +59,10 @@ export function MiniMonth({ anchor, view, now, known, read, onPick }: { anchor: 
         <p className="flex-1 text-[13.5px] font-semibold tracking-[-0.01em] first-letter:uppercase" aria-live="polite">
           {month.toLocaleDateString("fr-CH", { month: "long", year: "numeric" })}
         </p>
-        <IconButton label="Mois précédent" size="sm" onClick={() => setMonth(addMonths(month, -1))}>
+        <IconButton label="Mois précédent" size="sm" onClick={() => browse(-1)}>
           <ChevronLeft className="size-4" />
         </IconButton>
-        <IconButton label="Mois suivant" size="sm" onClick={() => setMonth(addMonths(month, 1))}>
+        <IconButton label="Mois suivant" size="sm" onClick={() => browse(1)}>
           <ChevronRight className="size-4" />
         </IconButton>
       </div>
@@ -99,7 +107,8 @@ export function MiniMonth({ anchor, view, now, known, read, onPick }: { anchor: 
 const SectionTitle = ({ children }: { children: React.ReactNode }) => <h3 className="px-2 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-ink-3 uppercase">{children}</h3>;
 
 /** "À venir": what comes next, grouped by day. */
-export function Upcoming({ days, calendars, now, alfredUrl, onOpen }: { days: AgendaDay[] | null; calendars: CalendarLookup; now: Date; alfredUrl: string; onOpen: OpenEvent }) {
+export function Upcoming({ days, calendars, now, alfredUrl, onOpen }: { days: AgendaDay[] | "failed" | null; calendars: CalendarLookup; now: Date; alfredUrl: string; onOpen: OpenEvent }) {
+  if (days === "failed") return <p className="px-2 text-[12.5px] text-ink-3">Indisponible pour l&apos;instant</p>;
   if (!days) {
     return (
       <div className="flex flex-col gap-2.5 px-2 pt-1" aria-hidden>
@@ -116,7 +125,7 @@ export function Upcoming({ days, calendars, now, alfredUrl, onOpen }: { days: Ag
         <div key={day.getTime()}>
           <p className={cn("px-2 pb-0.5 text-[11.5px] font-medium first-letter:uppercase", sameDay(day, now) ? "text-accent" : "text-ink-2")}>{nearDay(day, now)}</p>
           {events.map((e) => (
-            <button key={e.key} onClick={(ev) => onOpen(e, ev.currentTarget)} aria-label={eventLabel(e)} className="flex h-[30px] w-full items-center gap-2 rounded-lg pr-2 pl-2 text-left text-[13px] hover:bg-ink/[0.045]" style={tinted(colorOf(calendars, e))}>
+            <button key={e.key} onClick={(ev) => onOpen(e, ev.currentTarget)} aria-label={eventLabel(e)} className="cal-row flex h-[30px] w-full items-center gap-2 rounded-lg pr-2 pl-2 text-left text-[13px] hover:bg-ink/[0.045]" style={tinted(colorOf(calendars, e))}>
               <span className="h-[18px] w-[3px] shrink-0 rounded-full bg-[var(--c)]" />
               <span className="min-w-0 flex-1 truncate">{e.title}</span>
               {whereOf(e, alfredUrl).visio && <Video className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} aria-label="Visio" />}
@@ -131,42 +140,50 @@ export function Upcoming({ days, calendars, now, alfredUrl, onOpen }: { days: Ag
 
 type Props = {
   anchor: Date;
+  follow: number;
   view: CalendarView;
   now: Date;
-  known: Known | null;
+  main: MainPeriod;
   read: (start: Date, end: Date) => Promise<CalendarEvent[]>;
+  stamp: number;
   onPick: (d: Date) => void;
   /** Null while the first read is on its way. */
   calendars: CalendarInfo[] | null;
+  /** The first read did not come: the main view says so, the panel shows no list that would seem to load for ever. */
+  failed: boolean;
   calendarById: CalendarLookup;
   hidden: Set<string>;
   onToggle: (id: string) => void;
-  soon: AgendaDay[] | null;
+  soon: AgendaDay[] | "failed" | null;
   alfredUrl: string;
   onOpen: OpenEvent;
 };
 
 /** The left of the tab on a wide window: the mini month, the calendars, what comes next. */
-export function SidePanel({ anchor, view, now, known, read, onPick, calendars, calendarById, hidden, onToggle, soon, alfredUrl, onOpen }: Props) {
+export function SidePanel({ anchor, follow, view, now, main, read, stamp, onPick, calendars, failed, calendarById, hidden, onToggle, soon, alfredUrl, onOpen }: Props) {
   return (
-    <aside aria-label="Calendriers et à venir" className="scroll-thin flex w-[252px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-line px-3 pt-4 pb-3 max-[1099px]:hidden">
-      <MiniMonth anchor={anchor} view={view} now={now} known={known} read={read} onPick={onPick} />
-      <section>
-        <SectionTitle>Calendriers</SectionTitle>
-        {calendars ? (
-          <CalendarChecks calendars={calendars} hidden={hidden} onToggle={onToggle} />
-        ) : (
-          <div className="flex flex-col gap-2.5 px-2 pt-1" aria-hidden>
-            {[58, 44, 62, 40].map((w) => (
-              <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
-            ))}
-          </div>
-        )}
-      </section>
-      <section>
-        <SectionTitle>À venir</SectionTitle>
-        <Upcoming days={soon} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={onOpen} />
-      </section>
+    <aside aria-label="Calendriers et à venir" className="scroll-thin flex w-[252px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-line px-3 pt-4 pb-3">
+      <MiniMonth anchor={anchor} follow={follow} view={view} now={now} main={main} read={read} stamp={stamp} hidden={hidden} onPick={onPick} />
+      {!failed && (
+        <>
+          <section>
+            <SectionTitle>Calendriers</SectionTitle>
+            {calendars ? (
+              <CalendarChecks calendars={calendars} hidden={hidden} onToggle={onToggle} />
+            ) : (
+              <div className="flex flex-col gap-2.5 px-2 pt-1" aria-hidden>
+                {[58, 44, 62, 40].map((w) => (
+                  <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
+                ))}
+              </div>
+            )}
+          </section>
+          <section>
+            <SectionTitle>À venir</SectionTitle>
+            <Upcoming days={soon} calendars={calendarById} now={now} alfredUrl={alfredUrl} onOpen={onOpen} />
+          </section>
+        </>
+      )}
       <span className="flex-1" />
       {alfredUrl && (
         <a href={alfredUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 self-start rounded-lg px-2 py-1 text-[12.5px] font-medium text-ink-3 hover:bg-ink/[0.045] hover:text-ink">

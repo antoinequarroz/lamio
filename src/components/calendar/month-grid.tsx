@@ -1,10 +1,10 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { byStart, dayKey, eventLabel, hhmm, isoWeek, isPast, layoutBars, monthDays, onDay as happensOn, sameDay, spansDays, timeLabel } from "@/lib/calendar";
+import { byStart, dayKey, dayTitle, eventLabel, hhmm, isoWeek, isPast, layoutBars, monthDays, onDay as happensOn, sameDay, spansDays, timeLabel } from "@/lib/calendar";
 import type { CalendarEvent } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { colorOf, EventMarks, Popover, tinted, whereOf, type CalendarLookup, type OpenEvent } from "./parts";
+import { closing, colorOf, dismissing, EventMarks, Popover, tinted, whereOf, type CalendarLookup, type OpenEvent } from "./parts";
 import { BarChip } from "./time-grid";
 
 /** Height of the day number's row and of one line of events, in pixels. */
@@ -23,7 +23,7 @@ type Props = {
   onCreate?: (d: Date) => void;
 };
 
-/** The month: six weeks, bars for what lasts whole days, a dot and the time for the rest. */
+/** The month: six weeks, bars for what lasts whole days, a dot, the title and the time for the rest. */
 export function MonthGrid({ anchor, events, calendars, now, alfredUrl, onOpen, onDay, onCreate }: Props) {
   const days = monthDays(anchor);
   const weeks = Array.from({ length: 6 }, (_, w) => days.slice(w * 7, w * 7 + 7));
@@ -57,7 +57,7 @@ export function MonthGrid({ anchor, events, calendars, now, alfredUrl, onOpen, o
       </div>
       <div ref={box} className="grid min-h-0 flex-1 grid-rows-6">
         {weeks.map((week, w) => (
-          <Week key={dayKey(week[0])} week={week} first={w === 0} anchor={anchor} events={events} calendars={calendars} now={now} lines={lines} onOpen={onOpen} onDay={onDay} onCreate={onCreate} onMore={(day, el) => setMore({ day, el })} />
+          <Week key={dayKey(week[0])} week={week} first={w === 0} anchor={anchor} events={events} calendars={calendars} now={now} lines={lines} onOpen={onOpen} onDay={onDay} onCreate={onCreate} onMore={(day, el) => !closing(el) && setMore({ day, el })} />
         ))}
       </div>
       {more && (
@@ -98,10 +98,11 @@ function Week({ week, first, anchor, events, calendars, now, lines, onOpen, onDa
             const other = d.getMonth() !== anchor.getMonth();
             const isToday = sameDay(d, now);
             return (
-              <div key={dayKey(d)} onClick={(e) => e.target === e.currentTarget && onCreate?.(d)} className={cn("relative min-w-0 border-l border-line", other && "bg-ink/[0.022]")}>
+              // A click that closes a popover is not a click on the day.
+              <div key={dayKey(d)} onClick={(e) => e.target === e.currentTarget && !dismissing() && onCreate?.(d)} className={cn("relative min-w-0 border-l border-line", other && "bg-ink/[0.022]")}>
                 <button
                   onClick={() => onDay(d)}
-                  aria-label={d.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })}
+                  aria-label={dayTitle(d, { year: false })}
                   data-tip="Voir la journée"
                   className={cn("press tabular absolute top-[3px] left-1 flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[12.5px] leading-none", isToday ? "bg-accent font-semibold text-accent-ink" : cn("hover:bg-ink/[0.06]", other ? "text-ink-3" : "text-ink-2"))}
                 >
@@ -127,12 +128,14 @@ function Week({ week, first, anchor, events, calendars, now, lines, onOpen, onDa
                 data-event={b.event.key}
                 aria-label={eventLabel(b.event)}
                 onClick={(e) => onOpen(b.event, e.currentTarget)}
-                className={cn("absolute flex h-5 items-center gap-1.5 rounded-md px-1.5 text-left text-[11.5px] hover:bg-ink/[0.06]", past && "opacity-55")}
+                className="cal-row @container absolute flex h-5 items-center gap-1.5 rounded-md px-1.5 text-left text-[11.5px] hover:bg-ink/[0.06]"
                 style={{ ...tinted(color), top: HEAD_PX + b.lane * LINE_PX, left: `calc(${(b.column / 7) * 100}% + 3px)`, width: `calc(${100 / 7}% - 6px)` }}
               >
-                <span className="size-[7px] shrink-0 rounded-full bg-[var(--c)]" />
-                <span className="tabular shrink-0 text-ink-3 max-[900px]:hidden">{hhmm(b.event.start)}</span>
-                <span className="truncate font-medium text-ink">{b.event.title}</span>
+                {/* What is over is said by a paler dot and title; its hour stays as readable as the others. */}
+                <span className={cn("size-[7px] shrink-0 rounded-full bg-[var(--c)]", past && "opacity-45")} />
+                <span className={cn("min-w-0 flex-1 truncate", past ? "text-ink-2" : "font-medium text-ink")}>{b.event.title}</span>
+                {/* The title first: a month is read by its titles. The hour follows when the day is wide enough for both. */}
+                <span className="tabular shrink-0 text-[11px] text-ink-3 @max-[150px]:hidden">{hhmm(b.event.start)}</span>
               </button>
             );
           }
@@ -153,11 +156,9 @@ function Week({ week, first, anchor, events, calendars, now, lines, onOpen, onDa
 
 /** "+ n autres": everything that day, in a small list next to it. */
 function DayList({ day, anchor, events, calendars, now, alfredUrl, onClose, onOpen }: { day: Date; anchor: HTMLElement; events: CalendarEvent[]; calendars: CalendarLookup; now: Date; alfredUrl: string; onClose: () => void; onOpen: (e: CalendarEvent) => void }) {
-  // Read once: the list stays where it opened.
-  const [rect] = useState(() => anchor.getBoundingClientRect());
   return (
-    <Popover anchor={rect} label={`Événements du ${day.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })}`} onClose={onClose} restore={anchor} className="w-[272px] p-1.5">
-      <p className="px-2 pt-1.5 pb-2 text-[13px] font-medium first-letter:uppercase">{day.toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long" })}</p>
+    <Popover from={anchor} label={`Événements du ${dayTitle(day, { year: false })}`} onClose={onClose} className="w-[272px] p-1.5">
+      <p className="px-2 pt-1.5 pb-2 text-[13px] font-medium first-letter:uppercase">{dayTitle(day, { year: false })}</p>
       {events.map((e) => (
         <button key={e.key} onClick={() => onOpen(e)} className={cn("flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-ink/[0.05]", isPast(e, now) && "opacity-55")} style={tinted(colorOf(calendars, e))}>
           <span className="h-8 w-[3px] shrink-0 rounded-full bg-[var(--c)]" />

@@ -1,15 +1,15 @@
 "use client";
 
 import { ArrowUpRight, Copy, Mail, MapPin, Pencil, Phone, Repeat, Text, Trash2, UserRound, Video, X } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { linkParts, placeLabel, splitRoom, startDay, timeLabel } from "@/lib/calendar";
+import { bookingNotes, dayTitle, linkParts, placeLabel, splitRoom, startDay, timeLabel } from "@/lib/calendar";
 import { useApp } from "@/lib/store";
 import type { CalendarEvent, CalendarInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button, IconButton, Modal } from "../ui";
 import { removeEvent, repeatLabel } from "./actions";
-import { Popover } from "./parts";
+import { Popover, type Point } from "./parts";
 
 /** A text with its http(s) links as links (React nodes: nothing of the event is ever read as HTML). */
 function Linked({ text }: { text: string }) {
@@ -28,6 +28,29 @@ function Linked({ text }: { text: string }) {
   );
 }
 
+/**
+ * The notes of an event. On a computer long notes scroll in their own height, and their edges fade
+ * to say there is more (only then: short notes are not dimmed); on a phone the sheet itself scrolls.
+ */
+function Notes({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setMore(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <p ref={ref} className={cn("scroll-thin max-h-[28vh] min-w-0 flex-1 overflow-y-auto text-[13px] leading-relaxed break-words whitespace-pre-wrap max-md:max-h-none max-md:overflow-visible max-md:text-[15px]", more && "fade-y -my-2.5 pt-2.5 pb-[18px]")}>
+      <Linked text={text} />
+    </p>
+  );
+}
+
 type Props = {
   event: CalendarEvent;
   calendar: CalendarInfo | undefined;
@@ -43,10 +66,10 @@ type Props = {
 };
 
 /**
- * The details of an event: next to the event that was clicked on a computer (`anchor`, null puts it
- * in the middle of the window), a sheet from the bottom on a phone.
+ * The details of an event: next to the event that was clicked on a computer (`from`, and `point`
+ * where on it; null puts them in the middle of the window), a sheet from the bottom on a phone.
  */
-export function EventDetails({ phone, anchor, restore, ...props }: Props & { phone: boolean; anchor: DOMRect | null; restore?: HTMLElement | null }) {
+export function EventDetails({ phone, from, point, ...props }: Props & { phone: boolean; from: HTMLElement | null; point?: Point | null }) {
   if (phone) {
     return (
       <Modal title={props.event.title} onClose={props.onClose}>
@@ -55,7 +78,7 @@ export function EventDetails({ phone, anchor, restore, ...props }: Props & { pho
     );
   }
   return (
-    <Popover anchor={anchor} restore={restore} label={props.event.title} onClose={props.onClose} className="w-[348px] p-4">
+    <Popover from={from} point={point} label={props.event.title} onClose={props.onClose} className="w-[348px] p-4">
       <Details {...props} />
     </Popover>
   );
@@ -67,8 +90,10 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
   /** Deleting asks a second click: nothing in Lamio can bring the event back. */
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { location, description, room } = splitRoom(event, alfredUrl);
+  const { location, description: text, room } = splitRoom(event, alfredUrl);
   const booking = event.booking;
+  // The block "Rendez-vous" names the person: the notes do not say it a second time.
+  const description = bookingNotes(text, booking);
   // The person who booked waits in Alfred's waiting room, and only Alfred's account lets them in.
   const joinable = !!room && !booking?.videoUrl;
 
@@ -120,7 +145,7 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
       </div>
       {!sheet && <h2 className="font-display text-[23px] leading-[1.1] tracking-[-0.01em] break-words">{event.title}</h2>}
       <p className="first-letter:uppercase">
-        {startDay(event).toLocaleDateString("fr-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+        {dayTitle(startDay(event))}
         <span className="text-ink-2"> · {timeLabel(event)}</span>
       </p>
       {event.recurring && (
@@ -201,9 +226,7 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
       {description.trim() && (
         <div className={cn(row, "mt-0.5")}>
           <Text />
-          <p className="scroll-thin max-h-[28vh] min-w-0 flex-1 overflow-y-auto text-[13px] leading-relaxed break-words whitespace-pre-wrap max-md:text-[15px]">
-            <Linked text={description.trim()} />
-          </p>
+          <Notes text={description.trim()} />
         </div>
       )}
 
@@ -242,7 +265,7 @@ function Details({ event, calendar, alfredUrl, video, editable, onClose, onEdit,
             <span className="flex-1" />
             {editable && (
               <>
-                <Button size={sheet ? "md" : "sm"} variant="ghost" onClick={() => setConfirming(true)} className="text-danger hover:bg-danger/[0.07] hover:text-danger max-md:h-11 max-md:text-[15px]">
+                <Button size={sheet ? "md" : "sm"} variant="ghost" onClick={() => setConfirming(true)} className="!text-danger hover:!bg-danger/[0.07] max-md:h-11 max-md:text-[15px]">
                   <Trash2 className="size-3.5" />
                   Supprimer
                 </Button>

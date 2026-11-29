@@ -11,8 +11,14 @@ import { cn } from "@/lib/utils";
 
 export type CalendarLookup = Map<string, CalendarInfo>;
 
-/** Opens the details of an event; `from` is what was clicked, the details open next to it. */
-export type OpenEvent = (event: CalendarEvent, from?: HTMLElement | null) => void;
+/** A place on screen: where the mouse was when it clicked. */
+export type Point = { x: number; y: number };
+
+/** Where a click was made, for what opens next to it. Null for a click made with the keyboard: it has no place. */
+export const pointOf = (e: React.MouseEvent): Point | null => (e.detail > 0 ? { x: e.clientX, y: e.clientY } : null);
+
+/** Opens the details of an event; `from` is what was clicked (the details open next to it), `at` where on it. */
+export type OpenEvent = (event: CalendarEvent, from?: HTMLElement | null, at?: Point | null) => void;
 
 /** The colour of an event: its calendar's (the accent when the calendar is unknown). */
 export const colorOf = (calendars: CalendarLookup, e: CalendarEvent) => calendars.get(e.calendarId)?.color ?? "var(--accent)";
@@ -79,31 +85,76 @@ export function EventMarks({ event, visio, className }: { event: CalendarEvent; 
 
 const MARGIN = 12;
 const GAP = 8;
+/** An anchor wider than this (a block of the day view, a row of the list) is too long to sit beside: the popover goes where the mouse clicked on it. */
+const WIDE = 420;
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * A small window next to what was clicked (`anchor`: where that is on screen; null puts it in the
- * middle). It stays inside the window: to the right of its anchor when there is room, else to the
- * left, else under or over it (`under`: a menu, it opens under its button, their right edges
- * aligned). A click outside, Escape or a scroll of the page behind closes it; the focus goes in,
- * and back to `restore` when it closes.
+ * A press outside a popover closes it. The same press must not also do what it would on the page
+ * behind: an empty spot of a grid would make a new event (the grids ask `dismissing()` before they
+ * create), and the button or the event that had opened the popover would open it again (they ask
+ * `closing(themselves)`). Set from that press to the click that ends it.
  */
-export function Popover({ anchor, label, onClose, restore, under, className, children }: { anchor: DOMRect | null; label: string; onClose: () => void; restore?: HTMLElement | null; under?: boolean; className?: string; children: React.ReactNode }) {
+let dismissed: { trigger: HTMLElement | null } | null = null;
+export const dismissing = () => !!dismissed;
+export const closing = (el: HTMLElement | null | undefined) => !!el && dismissed?.trigger === el;
+function dismiss(trigger: HTMLElement | null) {
+  const mine = (dismissed = { trigger });
+  const clear = () => {
+    if (dismissed === mine) dismissed = null;
+    window.removeEventListener("click", after, true);
+    window.removeEventListener("pointerdown", clear, true);
+  };
+  // After the click has reached everything; or at the next press, when no click came (a finger that scrolled).
+  const after = () => window.setTimeout(clear);
+  window.addEventListener("click", after, true);
+  window.addEventListener("pointerdown", clear, true);
+}
+
+/**
+ * A small window next to what was clicked (`from`; null puts it in the middle). It stays inside the
+ * window: to the right of its anchor when there is room, else to the left, else under or over it
+ * (`under`: a menu, it opens under its button, their right edges aligned). On a long anchor it
+ * opens where the mouse clicked (`point`). It follows its anchor when the page behind scrolls by
+ * itself; a press outside, Escape, or the person scrolling something else closes it. The focus goes
+ * in, stays in while it is open, and returns to `from` when it closes.
+ */
+export function Popover({ from, point, label, onClose, under, className, children }: { from: HTMLElement | null; point?: Point | null; label: string; onClose: () => void; under?: boolean; className?: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  /** Where the anchor was when the popover opened, and where it was last seen (it can leave the page). */
+  const first = useRef<DOMRect | null>(null);
+  const last = useRef<DOMRect | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    first.current = last.current = null;
     const place = () => {
       const w = el.offsetWidth;
       const h = el.offsetHeight;
       const W = window.innerWidth;
       const H = window.innerHeight;
       const inside = (v: number, size: number, room: number) => Math.max(MARGIN, Math.min(v, room - MARGIN - size));
-      if (!anchor) return setAt({ left: inside((W - w) / 2, w, W), top: inside((H - h) / 2, h, H) });
-      if (under) return setAt({ left: inside(anchor.right - w, w, W), top: inside(anchor.bottom + GAP, h, H) });
+      if (from?.isConnected) last.current = from.getBoundingClientRect();
+      const rect = last.current;
+      if (!rect) return setAt({ left: inside((W - w) / 2, w, W), top: inside((H - h) / 2, h, H) });
+      first.current ??= rect;
+      if (under) return setAt({ left: inside(rect.right - w, w, W), top: inside(rect.bottom + GAP, h, H) });
+      let anchor = rect;
+      if (rect.width > WIDE) {
+        // The click, moved by as much as the anchor has since; near the start of the anchor for a keyboard.
+        const x = point ? point.x + rect.left - first.current.left : rect.left + 36;
+        const y = point ? point.y + rect.top - first.current.top : rect.top + Math.min(rect.height, 32) / 2;
+        // A row keeps showing whole, the popover hangs under it; a tall block has it beside the mouse.
+        if (rect.height <= 72) {
+          const below = rect.bottom + GAP + h <= H - MARGIN || rect.top - GAP - h < MARGIN;
+          return setAt({ left: inside(x - 36, w, W), top: inside(below ? rect.bottom + GAP : rect.top - GAP - h, h, H) });
+        }
+        anchor = new DOMRect(x - 10, y - 14, 20, 28);
+      }
       if (anchor.right + GAP + w <= W - MARGIN) return setAt({ left: anchor.right + GAP, top: inside(anchor.top - 6, h, H) });
       if (anchor.left - GAP - w >= MARGIN) return setAt({ left: anchor.left - GAP - w, top: inside(anchor.top - 6, h, H) });
       const below = anchor.bottom + GAP + h <= H - MARGIN || anchor.top - GAP - h < MARGIN;
@@ -114,30 +165,62 @@ export function Popover({ anchor, label, onClose, restore, under, className, chi
     const observer = new ResizeObserver(place);
     observer.observe(el);
     window.addEventListener("resize", place);
+    // A grid that scrolls by itself (it opens on the current hour, a link brings its event into view) takes its popover along.
+    window.addEventListener("scroll", place, true);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
     };
-  }, [anchor, under]);
+  }, [from, point, under]);
 
   useEffect(() => {
     const outside = (e: Event) => !ref.current?.contains(e.target as Node);
-    const onDown = (e: PointerEvent) => outside(e) && close.current();
-    const onScroll = (e: Event) => outside(e) && close.current();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
+    const onDown = (e: PointerEvent) => {
+      if (!outside(e)) return;
+      dismiss(from?.contains(e.target as Node) ? from : null);
       close.current();
     };
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("scroll", onScroll, true);
+    // The person scrolls what is behind: the popover would hide it, or be left behind.
+    const onScroll = (e: Event) => outside(e) && close.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        return close.current();
+      }
+      const el = ref.current;
+      if (e.key !== "Tab" || !el) return;
+      // Tab turns inside: the page behind is not where the keyboard is.
+      const stops = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length);
+      const active = document.activeElement;
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (stops.length && el.contains(active) && active !== edge && !(e.shiftKey && active === el)) return;
+      e.preventDefault();
+      (e.shiftKey ? stops[stops.length - 1] : stops[0])?.focus();
+    };
+    // Before anything under the pointer hears the press: a grid must know its press closed a popover.
+    document.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("wheel", onScroll, { capture: true, passive: true });
+    window.addEventListener("touchmove", onScroll, { capture: true, passive: true });
     window.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("wheel", onScroll, true);
+      window.removeEventListener("touchmove", onScroll, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, []);
+  }, [from]);
+
+  // What opened it shows as open for as long as it is.
+  useEffect(() => {
+    if (!from) return;
+    from.setAttribute("data-open", "");
+    from.setAttribute("aria-expanded", "true");
+    return () => {
+      from.removeAttribute("data-open");
+      from.removeAttribute("aria-expanded");
+    };
+  }, [from]);
 
   // Once it is placed (it cannot take the focus before: it is still hidden).
   const placed = !!at;
@@ -145,9 +228,10 @@ export function Popover({ anchor, label, onClose, restore, under, className, chi
     if (!placed) return;
     ref.current?.focus({ preventScroll: true });
     return () => {
-      if (restore?.isConnected) restore.focus({ preventScroll: true });
+      // Back to what opened it, unless something took the focus meanwhile (the form that "Modifier" opens).
+      if (from?.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus({ preventScroll: true });
     };
-  }, [placed, restore]);
+  }, [placed, from]);
 
   return createPortal(
     <div
@@ -155,6 +239,7 @@ export function Popover({ anchor, label, onClose, restore, under, className, chi
       role="dialog"
       aria-label={label}
       tabIndex={-1}
+      data-popover
       className={cn("pop-in scroll-thin fixed z-40 max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl border border-line-strong bg-surface shadow-pop outline-none!", className)}
       style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}
     >
