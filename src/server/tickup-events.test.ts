@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as hook } from "@/app/api/hooks/tickup/route";
 import * as store from "./db";
 import { publish } from "./events";
-import { channelNames, readProject, tickupToken, validBearer } from "./tickup";
+import { channelNames, readProject, tickupToken, validBearer } from "./tickup-events";
 
 vi.mock("./events", () => ({ publish: vi.fn(), subscribe: vi.fn() }));
 
