@@ -40,8 +40,13 @@ export type Message = {
 /** A call of a conversation. Its room lives in Alfred (the engine stays there). `video` false: started as an audio call. */
 export type CallInfo = { slug: string; title: string; video?: boolean };
 
-/** What a call card shows, read from Alfred. */
-export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" | string; live: number | null };
+/**
+ * What a call card shows, read from Alfred. Lamio adds what it remembers while the call can still
+ * ring (about a minute and a half): `cancelled`, its starter called it off before anyone was there,
+ * and `declined`, who refused it. The call screen asks for them when it opens or after a cut of the
+ * live events: what was said meanwhile is not said again.
+ */
+export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" | string; live: number | null; cancelled?: boolean; declined?: string[] };
 
 /** What Lamio's call screen needs to enter a room: the video server, a short-lived token, and the room's page in Alfred as a way out. */
 export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
