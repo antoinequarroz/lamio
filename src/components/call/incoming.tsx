@@ -10,11 +10,12 @@ import type { CallStatus, RingingCall } from "@/lib/types";
 import { api, cn, ofName } from "@/lib/utils";
 import { Face } from "./face";
 import { startTone, unlockSound } from "./ring";
+import { GRACE_MS, othersTalk, RING_MS, ringLook, someoneIn, worthJoining } from "./rules";
 
-/** How long a call rings (the server's RING_MS), and when to start asking whether the caller is still there. */
-const RING_MS = 45_000;
-const GRACE_MS = 8_000;
+/** How often a call that rings here looks at its room. */
 const STATUS_MS = 4_000;
+
+const look = (slug: string) => api<CallStatus>(`/api/calls/${encodeURIComponent(slug)}`);
 
 /**
  * Incoming calls. A call started in a direct conversation or a small private channel rings here like
@@ -26,37 +27,57 @@ const STATUS_MS = 4_000;
  * call opens the app after the live event was sent.
  */
 export function CallRinger() {
-  const { me, calls, call: open, listen, joinCall, startCall, userById, conversations, titleOf } = useApp();
+  const { me, calls, call: open, listen, joinCall, startCall, endCall, userById, conversations, titleOf } = useApp();
   const [ringing, setRinging] = useState<RingingCall[]>([]);
   /** Calls I answered, declined or let ring out on this device: never shown again. */
   const done = useRef(new Set<string>());
+  /**
+   * When each call stops ringing, on this device's clock: counted from what the server says is left
+   * when it answers (the clock of a device may be wrong, the pace at which it runs is not).
+   */
+  const ends = useRef(new Map<string, number>());
+  /** How many looks in a row found the room of a call empty (see ringLook). */
+  const empties = useRef(new Map<string, number>());
+  /** The notification that says a call rings: taken away when it no longer does. */
+  const notices = useRef(new Map<string, { close: () => void }>());
+  /** The calls I am answering: a second press does nothing, and they neither show nor sound meanwhile. */
+  const answering = useRef(new Set<string>());
+  const [pending, setPending] = useState<string[]>([]);
   const latest = useRef({ conversations, titleOf, userById, open, ringing });
   latest.current = { conversations, titleOf, userById, open, ringing };
 
   const drop = useCallback((slug: string) => {
     done.current.add(slug);
-    setRinging((list) => list.filter((r) => r.call.slug !== slug));
+    ends.current.delete(slug);
+    empties.current.delete(slug);
+    notices.current.get(slug)?.close();
+    notices.current.delete(slug);
+    setRinging((list) => (list.some((r) => r.call.slug === slug) ? list.filter((r) => r.call.slug !== slug) : list));
   }, []);
 
+  /** Asks the server what rings for me. Null when it could not be asked. */
   const check = useCallback(async () => {
     try {
       const { calls: list } = await api<{ calls: RingingCall[] }>("/api/calls/ringing");
       const fresh = list.filter((r) => !done.current.has(r.call.slug) && latest.current.open?.slug !== r.call.slug);
+      // This answer and the call's message both got here a little after the truth: the earlier end is the nearer one.
+      for (const r of fresh) ends.current.set(r.call.slug, Math.min(ends.current.get(r.call.slug) ?? Infinity, Date.now() + r.ringsFor));
       setRinging(fresh);
       return fresh;
     } catch {
-      return [];
+      return null;
     }
   }, []);
 
-  // The first touch of the page lets the ringtone play later.
+  // Every touch of the page lets the ringtone play later. A finger that lands (pointerdown) is no
+  // touch yet for a browser, the finger that lifts is; and the app's own handlers stop some of these
+  // on their way up: heard on the way down.
   useEffect(() => {
     const unlock = () => unlockSound();
-    window.addEventListener("pointerdown", unlock, { once: true });
-    window.addEventListener("keydown", unlock, { once: true });
+    const touches = ["pointerup", "touchend", "click", "keydown"] as const;
+    for (const type of touches) window.addEventListener(type, unlock, { capture: true, passive: true });
     return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
+      for (const type of touches) window.removeEventListener(type, unlock, { capture: true });
     };
   }, []);
 
@@ -75,10 +96,20 @@ export function CallRinger() {
 
   const accept = useCallback(
     async (r: RingingCall, video: boolean) => {
-      drop(r.call.slug);
-      await joinCall(r.call, { video, conversationId: r.conversationId });
+      const slug = r.call.slug;
+      if (answering.current.has(slug)) return;
+      answering.current.add(slug);
+      setPending([...answering.current]);
+      // Like a phone: taking this call hangs up the one I am in (its screen calls it off if it still rings people).
+      if (latest.current.open) endCall();
+      const ok = await joinCall(r.call, { video, conversationId: r.conversationId });
+      answering.current.delete(slug);
+      setPending([...answering.current]);
+      // The ring is over once I am in, not before: when I could not get in, its card comes back (and
+      // the next look at the call turns it into "Appel manqué" if it is over).
+      if (ok) drop(slug);
     },
-    [drop, joinCall],
+    [drop, endCall, joinCall],
   );
   const decline = useCallback(
     (r: RingingCall) => {
@@ -87,17 +118,27 @@ export function CallRinger() {
     },
     [drop],
   );
-  /** It stopped ringing before I answered: it stays as a missed call, one touch away from calling back. */
+  /**
+   * It stopped ringing before I answered: it stays as a missed call, one touch away from calling
+   * back. `on`: others are talking in it (a channel where someone else answered): not missed, on,
+   * and one touch away from joining it.
+   */
   const missed = useCallback(
-    (r: RingingCall) => {
+    (r: RingingCall, on = false) => {
       drop(r.call.slug);
-      const title = `Appel manqué ${ofName(latest.current.userById(r.fromId)?.name ?? "quelqu'un")}`;
-      const back = () => void startCall(r.conversationId, r.call.video !== false);
-      toast(title, { id: `missed:${r.call.slug}`, duration: 12_000, action: { label: "Rappeler", onClick: back } });
+      const { userById, conversations, titleOf } = latest.current;
+      const conversation = conversations.find((c) => c.id === r.conversationId);
+      const where = conversation ? titleOf(conversation) : "";
+      const join = () => void joinCall(r.call, { conversationId: r.conversationId });
+      // The person who called may still be waiting in the call: calling back joins it instead of
+      // ringing them in another one. (A call that rings for me is answered by the server itself.)
+      const back = async () => ((await look(r.call.slug).then(someoneIn, () => false)) ? join() : void startCall(r.conversationId, r.call.video !== false));
+      const title = on ? "Appel en cours" : `Appel manqué ${ofName(userById(r.fromId)?.name ?? "quelqu'un")}`;
+      toast(title, { id: `missed:${r.call.slug}`, description: on ? where : undefined, duration: 12_000, action: on ? { label: "Rejoindre", onClick: join } : { label: "Rappeler", onClick: () => void back() } });
       // Lamio behind other windows: the notification that said "t'appelle" now says what happened.
-      if (document.hidden) deviceNotify(title, "Ouvre Lamio pour rappeler.", `call${r.call.slug}`, bringToFront);
+      if (document.hidden) deviceNotify(title, on ? [where, "Ouvre Lamio pour rejoindre."].filter(Boolean).join(" · ") : "Ouvre Lamio pour rappeler.", `call${r.call.slug}`, bringToFront);
     },
-    [drop, startCall],
+    [drop, joinCall, startCall],
   );
 
   useEffect(
@@ -119,52 +160,95 @@ export function CallRinger() {
         if (event.type !== "message" || !event.message.call || event.message.userId === me.id) return;
         const m = event.message;
         const info = m.call!;
+        const heard = Date.now();
+        // For all this device knows the call starts ringing now; the server says better when it answers.
+        if (!ends.current.has(info.slug)) ends.current.set(info.slug, heard + RING_MS);
         void check().then((list) => {
           const author = latest.current.userById(m.userId)?.name ?? "Quelqu'un";
           const conversation = latest.current.conversations.find((c) => c.id === m.conversationId);
           const where = conversation ? latest.current.titleOf(conversation) : "";
-          const rings = list.find((r) => r.call.slug === info.slug);
+          const rings = list?.find((r) => r.call.slug === info.slug);
           const kind = info.video === false ? "Appel audio" : "Appel vidéo";
           if (rings) {
             // It rings on screen; when Lamio is behind other windows, the Mac says so too.
             if (document.hidden || !document.hasFocus()) {
               askAttention();
-              deviceNotify(`${author} t'appelle`, `${kind} dans Lamio`, `call${info.slug}`, () => {
+              const notice = deviceNotify(`${author} t'appelle`, `${kind} dans Lamio`, `call${info.slug}`, () => {
                 bringToFront();
-                void accept(rings, info.video !== false);
+                // The notification may be touched long after: it answers only a call that still rings
+                // here, and never over a call I am in (the card says what accepting does then).
+                const still = latest.current.ringing.find((x) => x.call.slug === info.slug);
+                if (still && !latest.current.open) void accept(still, info.video !== false);
               });
+              if (notice) notices.current.set(info.slug, notice);
             }
             return;
           }
-          // A public channel: an invitation, nothing rings.
-          const join = () => void joinCall(info, { conversationId: m.conversationId });
-          if (document.hidden) deviceNotify(`${author} lance un appel`, where, `call${info.slug}`, join);
-          else toast(`${author} lance un ${kind.toLowerCase()}`, { id: `call:${info.slug}`, description: where, duration: 30_000, action: { label: "Rejoindre", onClick: join } });
+          ends.current.delete(info.slug);
+          // Nothing to invite to: settled on this device already, or read long after it was sent (a page that slept).
+          if (done.current.has(info.slug) || Date.now() - Date.parse(m.createdAt) > RING_MS) return;
+          // A direct call that the server says does not ring for me was answered or declined on
+          // another of my devices. When the server could not be asked, the invitation is what is left
+          // of the call: better than nothing at all.
+          if (list && conversation?.kind === "dm") return;
+          // A public channel: an invitation, nothing rings. Touched late (a notification stays for
+          // hours), it leads nowhere when the call is over.
+          const join = async () => {
+            try {
+              if (worthJoining(await look(info.slug), Date.now() - heard)) await joinCall(info, { conversationId: m.conversationId });
+              else toast("L'appel est terminé.");
+            } catch (err) {
+              toast.error((err as Error).message);
+            }
+          };
+          if (document.hidden) deviceNotify(`${author} lance un appel`, where, `call${info.slug}`, () => (bringToFront(), void join()));
+          else toast(`${author} lance un ${kind.toLowerCase()}`, { id: `call:${info.slug}`, description: where, duration: 30_000, action: { label: "Rejoindre", onClick: () => void join() } });
         });
       }),
     [listen, me.id, check, drop, missed, accept, joinCall],
   );
 
-  // A call stops ringing by itself: the caller hung up, or nobody answered in time.
+  // A call stops ringing by itself: nobody answered in time, or its caller is gone.
   useEffect(() => {
     if (!ringing.length) return;
-    const timer = setInterval(() => {
-      for (const r of ringing) {
-        const age = Date.now() - Date.parse(r.at);
-        if (age >= RING_MS) missed(r);
-        else if (age >= GRACE_MS) {
-          api<CallStatus>(`/api/calls/${encodeURIComponent(r.call.slug)}`).then(
-            (s) => (s.live === 0 || (s.status !== "open" && s.status !== "upcoming")) && !done.current.has(r.call.slug) && missed(r),
-            () => undefined,
-          );
-        }
+    const left = (r: RingingCall) => (ends.current.get(r.call.slug) ?? 0) - Date.now();
+    const waiting = () => ringing.filter((r) => !done.current.has(r.call.slug) && !answering.current.has(r.call.slug));
+    // Rung to its end. Others may have answered it meanwhile (a channel): the call's state says which.
+    const end = () => {
+      for (const r of waiting()) {
+        if (left(r) > 0) continue;
+        drop(r.call.slug);
+        look(r.call.slug).then((s) => missed(r, othersTalk(s)), () => missed(r));
       }
-    }, STATUS_MS);
-    return () => clearInterval(timer);
-  }, [ringing, missed]);
+    };
+    const watch = () => {
+      end();
+      for (const r of waiting()) {
+        const slug = r.call.slug;
+        const rangFor = RING_MS - left(r);
+        if (rangFor < GRACE_MS) continue;
+        look(slug).then((s) => {
+          if (done.current.has(slug) || answering.current.has(slug)) return;
+          const seen = ringLook(s, rangFor, empties.current.get(slug) ?? 0);
+          empties.current.set(slug, seen.empties);
+          if (seen.over) missed(r);
+        }, () => undefined);
+      }
+    };
+    const timer = setInterval(watch, STATUS_MS);
+    const last = setTimeout(end, Math.max(0, Math.min(...ringing.map(left))) + 100);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(last);
+    };
+  }, [ringing, drop, missed]);
+
+  const shown = ringing.filter((r) => !pending.includes(r.call.slug) && r.call.slug !== open?.slug);
+  /** In a call already, or on my way into one: a call that rings is a small card, and makes no sound. */
+  const busy = !!open || pending.length > 0;
 
   // The ringtone, as long as something rings and I am not already talking to someone.
-  const sounding = ringing.length > 0 && !open;
+  const sounding = shown.length > 0 && !busy;
   useEffect(() => {
     if (!sounding) return;
     const stop = startTone("incoming");
@@ -174,11 +258,19 @@ export function CallRinger() {
     };
   }, [sounding]);
 
-  if (!ringing.length) return null;
+  // A call that appears takes the focus when nothing else has it: Tab then goes to "Refuser" and
+  // "Accepter". The card, never a button: a key meant for something else must not answer.
+  const card = useRef<HTMLDivElement>(null);
+  const first = busy ? undefined : shown[0]?.call.slug;
+  useEffect(() => {
+    if (first && (!document.activeElement || document.activeElement === document.body)) card.current?.focus({ preventScroll: true });
+  }, [first]);
+
+  if (!shown.length) return null;
 
   return (
     <div className="md:fixed md:top-4 md:right-4 md:z-[60] md:flex md:flex-col md:gap-2">
-      {ringing.map((r) => {
+      {shown.map((r, i) => {
         const from = userById(r.fromId);
         const name = from?.name ?? "Quelqu'un";
         const conversation = conversations.find((c) => c.id === r.conversationId);
@@ -187,44 +279,55 @@ export function CallRinger() {
         return (
           <div
             key={r.call.slug}
+            ref={i === 0 ? card : undefined}
+            tabIndex={-1}
             role="alertdialog"
             aria-label={`${name} t'appelle`}
-            data-call={open ? undefined : "ringing"}
+            data-call={busy ? "banner" : "ringing"}
             // A phone shows the call on the whole screen (unless I am in a call already); a computer, as a card in the corner.
             className={cn(
-              "call-dark call-in flex border border-line-strong bg-bg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65)] max-md:fixed max-md:z-[60]",
+              "call-dark call-in flex border border-line-strong bg-bg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65)] outline-none max-md:fixed max-md:z-[60]",
               "md:w-[360px] md:items-center md:gap-3.5 md:rounded-[22px] md:p-3.5",
-              open
+              busy
                 ? "max-md:inset-x-2 max-md:top-[calc(env(safe-area-inset-top)+8px)] max-md:items-center max-md:gap-3 max-md:rounded-[22px] max-md:p-3"
                 : "max-md:inset-0 max-md:flex-col max-md:items-center max-md:border-0 max-md:bg-[radial-gradient(90%_60%_at_50%_30%,#2a2147,#0f0f0e_70%)] max-md:px-8 max-md:pt-[calc(env(safe-area-inset-top)+72px)] max-md:pb-[calc(env(safe-area-inset-bottom)+44px)]",
             )}
           >
-            <span className={cn("relative shrink-0", open ? "[--ripple:1.4]" : "max-md:mb-7 md:[--ripple:1.4]")}>
-              <span className="call-ripple" />
-              <span className="call-ripple" />
-              <span className="call-ripple" />
-              <Face id={from?.id ?? r.fromId} name={name} solid className={cn("size-12 text-[16px]", !open && "max-md:size-[124px] max-md:text-[42px]")} />
+            {/* Read out when the call appears: the card alone is only read once the focus is in it. */}
+            <span role="alert" className="sr-only">
+              {name} t&apos;appelle
             </span>
-            <div className={cn("min-w-0 flex-1", !open && "max-md:flex-none max-md:text-center")}>
-              <p className={cn("truncate text-[15px] font-semibold", !open && "max-md:font-display max-md:text-[36px] max-md:leading-tight max-md:font-normal")}>{name}</p>
-              <p className={cn("flex items-center gap-1.5 truncate text-[12.5px] text-ink-2", !open && "max-md:mt-2 max-md:justify-center max-md:text-[16px]")}>
-                {video ? <Video className="size-3.5 shrink-0" /> : <Phone className="size-3.5 shrink-0" />}
-                {video ? "Appel vidéo Lamio" : "Appel audio Lamio"}
-                {where}
-              </p>
+            <span className={cn("relative shrink-0", busy ? "[--ripple:1.4]" : "max-md:mb-7 md:[--ripple:1.4]")}>
+              <span className="call-ripple" />
+              <span className="call-ripple" />
+              <span className="call-ripple" />
+              <Face id={from?.id ?? r.fromId} name={name} solid className={cn("size-12 text-[16px]", !busy && "max-md:size-[124px] max-md:text-[42px]")} />
+            </span>
+            <div className={cn("min-w-0 flex-1", !busy && "max-md:flex-none max-md:text-center")}>
+              <p className={cn("truncate text-[15px] font-semibold", !busy && "max-md:font-display max-md:text-[36px] max-md:leading-tight max-md:font-normal")}>{name}</p>
+              {busy ? (
+                // Like a phone: one call at a time, and the button says what it costs.
+                <p className="text-[12.5px] leading-snug text-ink-2">Accepter met fin à l&apos;appel en cours</p>
+              ) : (
+                <p className="flex items-center gap-1.5 truncate text-[12.5px] text-ink-2 max-md:mt-2 max-md:justify-center max-md:text-[16px]">
+                  {video ? <Video className="size-3.5 shrink-0" /> : <Phone className="size-3.5 shrink-0" />}
+                  {video ? "Appel vidéo Lamio" : "Appel audio Lamio"}
+                  {where}
+                </p>
+              )}
             </div>
-            {!open && <span className="flex-1 md:hidden" />}
-            {video && !open && (
+            {!busy && <span className="flex-1 md:hidden" />}
+            {video && !busy && (
               <button type="button" onClick={() => void accept(r, false)} className="press mb-9 rounded-full bg-white/10 px-4 py-2 text-[14px] font-medium text-white md:hidden">
                 Répondre sans la caméra
               </button>
             )}
-            <div className={cn("flex shrink-0 items-center gap-2", !open && "max-md:w-full max-md:justify-between max-md:px-4")}>
-              <RingButton label="Refuser" tone="decline" big={!open} onClick={() => decline(r)}>
-                <PhoneOff className={cn("size-[18px]", !open && "max-md:size-7")} />
+            <div className={cn("flex shrink-0 items-center gap-2", !busy && "max-md:w-full max-md:justify-between max-md:px-4")}>
+              <RingButton label="Refuser" tone="decline" big={!busy} onClick={() => decline(r)}>
+                <PhoneOff className={cn("size-[18px]", !busy && "max-md:size-7")} />
               </RingButton>
-              <RingButton label="Accepter" tone="accept" big={!open} onClick={() => void accept(r, video)}>
-                {video ? <Video className={cn("size-[18px]", !open && "max-md:size-7")} /> : <Phone className={cn("size-[18px]", !open && "max-md:size-7")} />}
+              <RingButton label={busy ? "Raccrocher et accepter" : "Accepter"} tone="accept" big={!busy} onClick={() => void accept(r, video)}>
+                {video ? <Video className={cn("size-[18px]", !busy && "max-md:size-7")} /> : <Phone className={cn("size-[18px]", !busy && "max-md:size-7")} />}
               </RingButton>
             </div>
           </div>
@@ -236,7 +339,7 @@ export function CallRinger() {
 
 function RingButton({ label, tone, big, onClick, children }: { label: string; tone: "accept" | "decline"; big: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label} className={cn("press group flex flex-col items-center gap-2 outline-none", big && "max-md:w-[84px]")}>
+    <button type="button" onClick={onClick} aria-label={label} data-tip={label} className={cn("press group flex flex-col items-center gap-2 outline-none", big && "max-md:w-[84px]")}>
       <span
         className={cn(
           "flex size-11 items-center justify-center rounded-full text-white group-focus-visible:ring-2 group-focus-visible:ring-white",
