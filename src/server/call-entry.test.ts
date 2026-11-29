@@ -68,7 +68,7 @@ function heardBy(...people: { id: string }[]) {
 const pushes = () => vi.mocked(pushAlert).mock.calls.map(([ids, alert]) => ({ ids, id: alert.id, title: alert.title, body: alert.body, quiet: alert.quiet }));
 
 describe("entrer dans un appel", () => {
-  it("note que je réponds avant de demander Alfred, et la réponse une fois dedans seulement", async () => {
+  it("note que je réponds avant d'interroger Alfred, et la réponse une fois dedans seulement", async () => {
     const { ana, bob, dm } = team();
     const slug = ring(dm, ana);
     const heard = heardBy(ana, bob);
@@ -111,7 +111,36 @@ describe("entrer dans un appel", () => {
     expect(callAnswered(slug)).toBe(true);
   });
 
-  it("annulé avant : Alfred n'est pas demandé ; annulé pendant l'attente : pas d'entrée, pas de réponse", async () => {
+  it("refusé à celui qui a lancé l'appel : son propre appel ne se met pas à sonner pour lui", async () => {
+    const { ana, bob, dm } = team();
+    const slug = ring(dm, ana);
+    vi.mocked(callEntry).mockRejectedValue(new AlfredError("Cet appel est complet. Réessaie quand quelqu'un l'aura quitté.", 409));
+    await expect(enterCall(slug, ana)).rejects.toMatchObject({ status: 409 });
+    expect(stillRings(slug, ana.id)).toBe(false);
+    expect(stillRings(slug, bob.id)).toBe(true);
+    expect(pushes()).toEqual([]);
+  });
+
+  it("deux demandes de la même personne, la seconde refusée pendant que la première attend : elle est toujours en train d'entrer", async () => {
+    const { ana, bob, dm } = team();
+    const slug = ring(dm, ana);
+    const first = held<typeof ENTRY>();
+    const second = held<typeof ENTRY>();
+    vi.mocked(callEntry).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const entering = enterCall(slug, bob);
+    const again = enterCall(slug, bob);
+    second.refuse(new AlfredError("Alfred ne répond pas pour l'instant", 502));
+    await expect(again).rejects.toMatchObject({ status: 502 });
+    // The refusal undoes nothing: it did not ring for Bob any more when that request came, the first one had said he was answering.
+    expect(stillRings(slug, bob.id)).toBe(false);
+    expect(callAnswered(slug)).toBe(false);
+    first.open(ENTRY);
+    expect(await entering).toEqual(ENTRY);
+    expect(callAnswered(slug)).toBe(true);
+    expect(pushes()).toEqual([{ ids: [bob.id], id: `call-${slug}`, title: "Appel d'Ana", body: "Tu as répondu.", quiet: true }]);
+  });
+
+  it("annulé avant : Alfred n'est pas interrogé ; annulé pendant l'attente : pas d'entrée, pas de réponse", async () => {
     const { ana, bob, dm } = team();
     const before = ring(dm, ana);
     cancelCall(before);
@@ -156,7 +185,7 @@ describe("entrer dans un appel", () => {
     expect(pushes()).toHaveLength(2);
   });
 
-  it("qui a lancé l'appel y rentre : jamais une réponse, tant que sa salle vit", async () => {
+  it("celui qui a lancé l'appel y rentre : jamais une réponse, tant que sa salle vit", async () => {
     const { ana, general } = team();
     const slug = ring(general, ana);
     for (const later of [20_000, 50_000, 11 * HOUR]) {
@@ -186,7 +215,7 @@ describe("entrer dans un appel", () => {
 });
 
 describe("ce qui sonne pour moi", () => {
-  it("seulement tant que je n'ai ni répondu ni refusé, et jamais pour qui appelle", () => {
+  it("seulement tant que je n'ai ni répondu ni refusé, et jamais pour celui qui appelle", () => {
     const { ana, bob, cleo, trio } = team();
     const slug = ring(trio, ana);
     expect(ringingFor(slug, bob.id)).toMatchObject({ call: { slug }, conversationId: trio, fromId: ana.id, ringsFor: 45_000 });
@@ -244,7 +273,7 @@ describe("ce qui sonne pour moi", () => {
     expect(await second).toEqual([]);
   });
 
-  it("dit à mon iPhone ce que j'ai fait de l'appel, sous le nom de qui appelait", () => {
+  it("dit à mon iPhone ce que j'ai fait de l'appel, sous le nom de celui qui appelait", () => {
     const { ana, bob, dm } = team();
     const slug = ring(dm, ana);
     tellSettled(bob.id, ringingFor(slug, bob.id)!, "declined");

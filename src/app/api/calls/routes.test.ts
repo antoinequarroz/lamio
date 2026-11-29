@@ -252,7 +252,7 @@ describe("appels : qui peut quoi", () => {
 });
 
 describe("lancer un appel", () => {
-  it("répond l'appel, qui il sonne et l'entrée de qui appelle, déjà prise ; cette entrée n'est pas une réponse", async () => {
+  it("répond l'appel, ceux qu'il fait sonner et l'entrée de celui qui appelle, déjà prise ; cette entrée n'est pas une réponse", async () => {
     const { a, b, dm } = direct();
     const heard = hear(a, b);
     const started = await startCall(a, dm, false);
@@ -280,7 +280,7 @@ describe("lancer un appel", () => {
     }
   });
 
-  it("rien n'est posté, sonné ni notifié quand qui appelle ne peut pas entrer", async () => {
+  it("pas de carte, pas de sonnerie, pas de notification quand celui qui appelle ne peut pas entrer", async () => {
     const { a, b, dm } = direct();
     const heard = hear(a, b);
     const refusals: [Partial<Record<Asked, Forced>>, number, string][] = [
@@ -325,7 +325,7 @@ describe("lancer un appel", () => {
 });
 
 describe("lancer un appel là où un autre sonne déjà pour moi", () => {
-  it("« Appeler » prend cet appel au lieu d'appeler en travers : une carte, une salle, personne n'est sonné en retour", async () => {
+  it("« Appeler » prend cet appel au lieu d'appeler en travers : une carte, une salle, et rien ne sonne dans l'autre sens", async () => {
     const { a, b, dm } = direct();
     const first = (await startCall(a, dm)).body;
     await wait(10_000);
@@ -344,7 +344,7 @@ describe("lancer un appel là où un autre sonne déjà pour moi", () => {
     expect(await stateFor(a, first.call.slug)).toMatchObject({ status: "ended", cancelled: false });
   });
 
-  it("raccroché pendant qu'Alfred est demandé : rien ne sonne plus ici, c'est un nouvel appel", async () => {
+  it("raccroché pendant qu'on interroge Alfred : rien ne sonne plus ici, c'est un nouvel appel", async () => {
     const { a, b, dm } = direct();
     const first = (await startCall(a, dm)).body;
     const open = hold("passes");
@@ -503,7 +503,7 @@ describe("répondre", () => {
 });
 
 describe("refuser", () => {
-  it("dit à qui l'appel sonnait et à qui appelle ; mon iPhone ne dit plus « t'appelle »", async () => {
+  it("dit à ceux que l'appel faisait sonner et à celui qui appelle ; mon iPhone ne dit plus « t'appelle »", async () => {
     const { people, id } = group(3);
     const [a, b, c] = people;
     const { slug } = (await startCall(a, id)).body.call;
@@ -541,7 +541,7 @@ describe("refuser", () => {
 });
 
 describe("raccrocher avant que quelqu'un réponde", () => {
-  it("seulement qui a lancé l'appel, dit une fois, « Appel manqué » à qui ça sonnait encore", async () => {
+  it("seulement par celui qui a lancé l'appel, dit une seule fois, « Appel manqué » à ceux pour qui il sonnait encore", async () => {
     const { people, id } = group(4);
     const [a, b, , d] = people;
     const { slug } = (await startCall(a, id)).body.call;
@@ -606,7 +606,7 @@ describe("raccrocher avant que quelqu'un réponde", () => {
     }
   });
 
-  it("après la sonnerie (« Pas de réponse », puis qui appelle s'en va) : la carte l'apprend, sans second « Appel manqué »", async () => {
+  it("après la sonnerie (« Pas de réponse », puis celui qui appelle s'en va) : la carte l'apprend, sans second « Appel manqué »", async () => {
     const { a, b, dm } = direct();
     const { slug } = (await startCall(a, dm)).body.call;
     await wait(60_000);
@@ -623,7 +623,7 @@ describe("raccrocher avant que quelqu'un réponde", () => {
 });
 
 describe("à la 45e seconde", () => {
-  it("« Appel manqué » à qui ça sonne encore, sans rien demander à Alfred ; rien quand tout le monde a répondu ou refusé", async () => {
+  it("« Appel manqué » à ceux pour qui il sonne encore, sans rien demander à Alfred ; rien quand tout le monde a répondu ou refusé", async () => {
     const { people, id } = group(4);
     const [a, b, c, d] = people;
     const first = (await startCall(a, id)).body.call.slug;
@@ -664,7 +664,7 @@ describe("à la 45e seconde", () => {
     }
   });
 
-  it("qui répond pendant qu'Alfred est demandé n'est plus prévenu", async () => {
+  it("celui qui répond pendant qu'on interroge Alfred n'est plus prévenu", async () => {
     const { people, id } = group(3);
     const [a, b, c] = people;
     const { slug } = (await startCall(a, id)).body.call;
@@ -709,7 +709,7 @@ describe("l'état d'un appel", () => {
     expect(await stateFor(a, slug)).toEqual({ status: "ended", live: 0, cancelled: false, declined: [b.id] });
   });
 
-  it("raccroché pendant qu'Alfred est demandé : dit quand même", async () => {
+  it("raccroché pendant qu'on interroge Alfred : dit quand même", async () => {
     const { a, b, dm } = direct();
     const { slug } = (await startCall(a, dm)).body.call;
     alfred.live = 1;
