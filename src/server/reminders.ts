@@ -25,6 +25,8 @@ const TICK_MS = 30_000;
 const ON_TIME_MS = 2 * MIN_MS;
 /** All-day events are announced in the morning of their first day, from 8:00 to noon in Zurich. */
 const MORNING = { from: 8, until: 12 };
+/** A delay replaced sooner than this was only passed through in the menu. */
+const SETTLE_MS = MIN_MS;
 /** How long a sent reminder is remembered. Must stay longer than the longest lead (a day). */
 export const FORGET_MS = 7 * DAY_MS;
 
@@ -34,7 +36,8 @@ export const FORGET_MS = 7 * DAY_MS;
 export const LEADS = [0, 5, 10, 15, 30, 60, 120, 1440];
 
 /** For someone who never chose: ten minutes before, like most calendars. */
-export const DEFAULT_PREFS: ReminderPrefs = { lead: 10, allDay: false, muted: [] };
+const USUAL_LEAD = 10;
+export const DEFAULT_PREFS: ReminderPrefs = { lead: USUAL_LEAD, allDay: false, muted: [] };
 
 /** The choices sent by the menu, checked. Null when they are not acceptable. */
 export function parsePrefs(value: unknown): ReminderPrefs | null {
@@ -46,7 +49,14 @@ export function parsePrefs(value: unknown): ReminderPrefs | null {
   return { lead: lead as number | null, allDay, muted: [...new Set(muted)] };
 }
 
-type PrefsRow = { user_id: string; lead: number | null; all_day: number; muted: string };
+/**
+ * My choices as the pass reads them, with what it takes to change the delay without surprise:
+ * `since`, when the delay was chosen (0: always had it), and `before`, the delay it replaced.
+ * An event already inside a longer delay when I choose it keeps the one I had (see dueWindow).
+ */
+export type Choice = ReminderPrefs & { since?: number; before?: number | null };
+
+type PrefsRow = { user_id: string; lead: number | null; all_day: number; muted: string; lead_since: string | null; lead_before: number | null };
 
 function fromRow(r: PrefsRow | undefined): ReminderPrefs {
   if (!r) return { ...DEFAULT_PREFS, muted: [] };
@@ -61,21 +71,43 @@ function fromRow(r: PrefsRow | undefined): ReminderPrefs {
   };
 }
 
-export const getPrefs = (userId: string) => fromRow(db().prepare("select * from calendar_prefs where user_id = ?").get(userId) as PrefsRow | undefined);
+const choiceOf = (r: PrefsRow | undefined): Choice => ({ ...fromRow(r), since: (r?.lead_since && Date.parse(r.lead_since)) || 0, before: r?.lead_before ?? null });
 
-export function setPrefs(userId: string, prefs: ReminderPrefs): ReminderPrefs {
+const rowOf = (userId: string) => db().prepare("select * from calendar_prefs where user_id = ?").get(userId) as PrefsRow | undefined;
+
+export const getPrefs = (userId: string) => fromRow(rowOf(userId));
+
+/**
+ * The delay left to the events already inside the one chosen at `now`: the delay being replaced
+ * (`old`), unless the one before it still is what those events wait for.
+ */
+export function leadBefore(old: Choice, now: number): number {
+  const { lead, since = 0, before = null } = old;
+  // After "Jamais" nothing was told: the usual ten minutes, or the shorter delay I had.
+  if (lead === null) return Math.min(before ?? USUAL_LEAD, USUAL_LEAD);
+  // A choice that lasted a moment never counted (the menu saves each one I go through).
+  if (before !== null && now - since < SETTLE_MS) return before;
+  // A longer delay replaced before its own length has passed: events inside it still wait on the one before.
+  return before !== null && before < lead && now < since + lead * MIN_MS ? before : lead;
+}
+
+export function setPrefs(userId: string, prefs: ReminderPrefs, now = Date.now()): ReminderPrefs {
+  const row = rowOf(userId);
+  const old = choiceOf(row);
+  // Only a change of the delay is remembered: the switches of the menu leave it as it was chosen.
+  const same = old.lead === prefs.lead;
   db()
-    .prepare("insert into calendar_prefs (user_id, lead, all_day, muted, updated_at) values (?, ?, ?, ?, ?) on conflict (user_id) do update set lead = excluded.lead, all_day = excluded.all_day, muted = excluded.muted, updated_at = excluded.updated_at")
-    .run(userId, prefs.lead, prefs.allDay ? 1 : 0, JSON.stringify(prefs.muted), new Date().toISOString());
+    .prepare("insert into calendar_prefs (user_id, lead, all_day, muted, updated_at, lead_since, lead_before) values (?, ?, ?, ?, ?, ?, ?) on conflict (user_id) do update set lead = excluded.lead, all_day = excluded.all_day, muted = excluded.muted, updated_at = excluded.updated_at, lead_since = excluded.lead_since, lead_before = excluded.lead_before")
+    .run(userId, prefs.lead, prefs.allDay ? 1 : 0, JSON.stringify(prefs.muted), new Date(now).toISOString(), same ? (row?.lead_since ?? null) : new Date(now).toISOString(), same ? (row?.lead_before ?? null) : leadBefore(old, now));
   return getPrefs(userId);
 }
 
 /** Who gets reminders: the people who may see the calendar and did not choose "Jamais". */
-export function wanting(): { userId: string; prefs: ReminderPrefs }[] {
+export function wanting(): { userId: string; prefs: Choice }[] {
   const rows = new Map((db().prepare("select * from calendar_prefs").all() as PrefsRow[]).map((r) => [r.user_id, r]));
   return listUsers()
     .filter((u) => mayOpenModule("agenda", u))
-    .map((u) => ({ userId: u.id, prefs: fromRow(rows.get(u.id)) }))
+    .map((u) => ({ userId: u.id, prefs: choiceOf(rows.get(u.id)) }))
     .filter((p) => p.prefs.lead !== null);
 }
 
@@ -83,7 +115,12 @@ export function wanting(): { userId: string; prefs: ReminderPrefs }[] {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T/;
-const validDay = (day: string) => DATE.test(day) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+/** A day that exists: "2026-11-31" (read as 1 December) and "2026-13-45" (read as nothing) do not. */
+function validDay(day: string) {
+  if (!DATE.test(day)) return false;
+  const t = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === day;
+}
 
 /** "2026-11-29": the day of an instant on the clocks of a time zone. */
 const dayOf = (t: number, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
@@ -117,8 +154,13 @@ export const sentKey = (e: Pick<CalendarEvent, "key" | "start" | "allDay">) => `
  *    server was down: too late to be useful);
  *  - "à l'heure" (L = 0): from the start, for two minutes;
  *  - an all-day event, when asked: the morning of its first day, in Zurich.
+ *
+ * A delay counts for the events whose moment was still to come when it was chosen. An event that
+ * was already inside it keeps the shorter delay I had before: told at once, "La veille" tried in
+ * the menu would announce the whole day ahead, and nothing would be left to say at the delay I go
+ * back to; never told, I would miss the event that starts in an hour.
  */
-export function dueWindow(e: CalendarEvent, prefs: ReminderPrefs): { from: number; until: number } | null {
+export function dueWindow(e: CalendarEvent, prefs: Choice): { from: number; until: number } | null {
   if (prefs.lead === null || prefs.muted.includes(e.calendarId)) return null;
   if (e.allDay) {
     if (!prefs.allDay || !validDay(e.start) || !validDay(e.end) || e.end < e.start) return null;
@@ -128,7 +170,9 @@ export function dueWindow(e: CalendarEvent, prefs: ReminderPrefs): { from: numbe
   const start = Date.parse(e.start);
   const end = Date.parse(e.end);
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-  return prefs.lead === 0 ? { from: start, until: start + ON_TIME_MS } : { from: start - prefs.lead * MIN_MS, until: start };
+  const { before = null, since = 0 } = prefs;
+  const lead = before !== null && before < prefs.lead && start - prefs.lead * MIN_MS < since ? before : prefs.lead;
+  return lead === 0 ? { from: start, until: start + ON_TIME_MS } : { from: start - lead * MIN_MS, until: start };
 }
 
 export type Due = {
@@ -143,7 +187,7 @@ export type Due = {
  * The reminders to send to one person now: a pure function of what Alfred returned, the person's
  * choices, the time and what was already sent to them.
  */
-export function dueReminders(events: CalendarEvent[], prefs: ReminderPrefs, now: number, sent: ReadonlySet<string>): Due[] {
+export function dueReminders(events: CalendarEvent[], prefs: Choice, now: number, sent: ReadonlySet<string>): Due[] {
   const due: Due[] = [];
   for (const event of events) {
     const window = dueWindow(event, prefs);
@@ -157,7 +201,7 @@ export function dueReminders(events: CalendarEvent[], prefs: ReminderPrefs, now:
 }
 
 /** The first instant after `now`, and no later than `before`, at which a reminder becomes due for one of these people. */
-export function nextDue(events: CalendarEvent[], people: ReminderPrefs[], now: number, before: number): number | null {
+export function nextDue(events: CalendarEvent[], people: Choice[], now: number, before: number): number | null {
   let next: number | null = null;
   for (const prefs of people) {
     for (const event of events) {
@@ -292,15 +336,23 @@ const defaults: Deps = {
 };
 
 /** Sends what is due now among these events. Returns the people it read the choices of. */
-function announce(events: CalendarEvent[], alfredUrl: string, deps: Deps): ReminderPrefs[] {
+function announce(events: CalendarEvent[], alfredUrl: string, deps: Deps): Choice[] {
   const people = wanting();
   const now = deps.clock();
   for (const { userId, prefs } of people) {
-    for (const { event, key, minutes } of dueReminders(events, prefs, now, sentTo(userId))) {
-      if (!claim(userId, key, now)) continue;
-      const reminder = toReminder(event, minutes, alfredUrl);
-      deps.publish({ type: "reminder", reminder }, [userId]);
-      void deps.push([userId], reminderAlert(reminder, key, now)).catch(() => {});
+    let due: Due[] = [];
+    try {
+      due = dueReminders(events, prefs, now, sentTo(userId));
+    } catch {}
+    for (const { event, key, minutes } of due) {
+      // An event that cannot be told, or a send that fails, never silences the ones after it.
+      try {
+        const reminder = toReminder(event, minutes, alfredUrl);
+        const alert = reminderAlert(reminder, key, now);
+        if (!claim(userId, key, now)) continue;
+        deps.publish({ type: "reminder", reminder }, [userId]);
+        void deps.push([userId], alert).catch(() => {});
+      } catch {}
     }
   }
   return people.map((p) => p.prefs);
@@ -322,7 +374,7 @@ export async function tick(deps: Deps = defaults): Promise<void> {
     const { start, end } = readWindow(asked, started);
     const { events } = await deps.read(new Date(start), new Date(end));
     // What falls due before the next pass is sent on time, from the same reading of Alfred.
-    const follow = (people: ReminderPrefs[]) => {
+    const follow = (people: Choice[]) => {
       const now = deps.clock();
       const next = nextDue(events, people, now, started + TICK_MS);
       if (next === null) return;

@@ -7,7 +7,7 @@ import * as store from "./db";
 import { savePushDevice } from "./mail/store";
 import { pushAlert, type PushAlert } from "./push/alert";
 import type { ApnsMessage } from "./push/apns";
-import { claim, DEFAULT_PREFS, type Deps, dueReminders, dueWindow, FORGET_MS, getPrefs, LEADS, nextDue, parsePrefs, placeOf, readWindow, reminderAlert, reminderBody, reminderUrl, sentKey, setPrefs, tick, toReminder, wanting, zurichTime } from "./reminders";
+import { type Choice, claim, DEFAULT_PREFS, type Deps, dueReminders, dueWindow, FORGET_MS, getPrefs, leadBefore, LEADS, nextDue, parsePrefs, placeOf, readWindow, reminderAlert, reminderBody, reminderUrl, sentKey, setPrefs, tick, toReminder, wanting, zurichTime } from "./reminders";
 
 const ALFRED = "https://alfred.exemple.ch";
 const at = (iso: string) => Date.parse(iso);
@@ -15,9 +15,9 @@ const at = (iso: string) => Date.parse(iso);
 /** Monday 30 November 2026, 14:00 – 15:00 in Zurich (UTC+1 in winter). */
 const event = (over: Partial<CalendarEvent> = {}): CalendarEvent => ({ key: "e1|", id: "e1", occurrenceId: null, repeat: "none", calendarId: "local:travail", title: "Point équipe", start: "2026-11-30T13:00:00.000Z", end: "2026-11-30T14:00:00.000Z", allDay: false, location: "", description: "", recurring: false, ...over });
 const allDay = (over: Partial<CalendarEvent> = {}) => event({ key: "j1|", id: "j1", title: "Salon", start: "2026-11-30", end: "2026-12-01", allDay: true, ...over });
-const prefs = (over: Partial<ReminderPrefs> = {}): ReminderPrefs => ({ lead: 10, allDay: false, muted: [], ...over });
+const prefs = (over: Partial<Choice> = {}): Choice => ({ lead: 10, allDay: false, muted: [], ...over });
 const none = new Set<string>();
-const due = (events: CalendarEvent[], p: ReminderPrefs, now: string, sent: ReadonlySet<string> = none) => dueReminders(events, p, at(now), sent).map((d) => ({ key: d.event.key, minutes: d.minutes }));
+const due = (events: CalendarEvent[], p: Choice, now: string, sent: ReadonlySet<string> = none) => dueReminders(events, p, at(now), sent).map((d) => ({ key: d.event.key, minutes: d.minutes }));
 
 describe("rappels : mes réglages", () => {
   beforeEach(() => {
@@ -66,10 +66,77 @@ describe("rappels : mes réglages", () => {
     store.setModuleAccess("agenda", bob.id, true);
     store.setModuleAccess("agenda", cleo.id, true);
     setPrefs(cleo.id, { lead: null, allDay: true, muted: [] });
+    // Who never chose a delay always had it: nothing before it.
     expect(wanting()).toEqual([
-      { userId: ana.id, prefs: DEFAULT_PREFS },
-      { userId: bob.id, prefs: DEFAULT_PREFS },
+      { userId: ana.id, prefs: { ...DEFAULT_PREFS, since: 0, before: null } },
+      { userId: bob.id, prefs: { ...DEFAULT_PREFS, since: 0, before: null } },
     ]);
+  });
+
+  it("retient quand le délai a été choisi et celui qu'il remplace, pas les autres réglages", () => {
+    const ana = store.createFirstUser({ email: "ana@exemple.ch", name: "Ana", salt: "s", hash: "h" })!;
+    const choice = () => wanting().find((p) => p.userId === ana.id)?.prefs;
+    const t = at("2026-11-30T12:00:00.000Z");
+    // The switches of the menu, with the delay I never chose: still "always".
+    expect(setPrefs(ana.id, { lead: 10, allDay: true, muted: ["local:famille"] }, t)).toEqual({ lead: 10, allDay: true, muted: ["local:famille"] });
+    expect(choice()).toEqual({ lead: 10, allDay: true, muted: ["local:famille"], since: 0, before: null });
+
+    setPrefs(ana.id, { lead: 5, allDay: false, muted: [] }, t);
+    expect(choice()).toEqual({ lead: 5, allDay: false, muted: [], since: t, before: 10 });
+    // Another switch a minute later: the delay is as it was chosen.
+    setPrefs(ana.id, { lead: 5, allDay: true, muted: [] }, t + 60_000);
+    expect(choice()).toMatchObject({ lead: 5, allDay: true, since: t, before: 10 });
+
+    // Going through the menu with the arrows, each choice saved: what I really had (5) is kept all along.
+    const later = t + 3_600_000;
+    for (const [i, lead] of [10, 15, 30, 60, 120, 1440].entries()) {
+      setPrefs(ana.id, { lead, allDay: true, muted: [] }, later + i * 200);
+      expect(choice()).toMatchObject({ lead, since: later + i * 200, before: 5 });
+    }
+    // And back up to a shorter one: 5 is not "before" 5, the rule of dueWindow never uses it.
+    setPrefs(ana.id, { lead: 5, allDay: true, muted: [] }, later + 2000);
+    expect(choice()).toMatchObject({ lead: 5, since: later + 2000, before: 5 });
+
+    // "La veille" kept for more than a day, then two hours: nothing waits on 5 any more.
+    setPrefs(ana.id, { lead: 1440, allDay: true, muted: [] }, later + 3000);
+    expect(choice()).toMatchObject({ lead: 1440, before: 5 });
+    setPrefs(ana.id, { lead: 120, allDay: true, muted: [] }, later + 3000 + 1440 * 60_000);
+    expect(choice()).toMatchObject({ lead: 120, before: 1440 });
+
+    // After "Jamais" nothing was told: the events of the day ahead are not all told at once, they get the usual ten minutes.
+    setPrefs(ana.id, { lead: null, allDay: true, muted: [] }, later + 2 * 86_400_000);
+    expect(wanting()).toEqual([]);
+    setPrefs(ana.id, { lead: 1440, allDay: true, muted: [] }, later + 3 * 86_400_000);
+    expect(choice()).toMatchObject({ lead: 1440, since: later + 3 * 86_400_000, before: 10 });
+    expect(getPrefs(ana.id)).toEqual({ lead: 1440, allDay: true, muted: [] });
+
+    // Up the menu with the arrows from "5 min avant", through "À l'heure" and "Jamais", round to "La veille": 5 is still what I had.
+    const week = later + 10 * 86_400_000;
+    setPrefs(ana.id, { lead: 5, allDay: true, muted: [] }, week);
+    for (const [i, lead] of [0, null, 1440, 120].entries()) setPrefs(ana.id, { lead, allDay: true, muted: [] }, week + 3_600_000 + i * 200);
+    expect(choice()).toMatchObject({ lead: 120, since: week + 3_600_000 + 600, before: 5 });
+  });
+
+  it("le délai laissé aux événements déjà dans le nouveau", () => {
+    const t = at("2026-11-30T12:00:00.000Z");
+    expect(leadBefore(prefs({ lead: 5 }), t)).toBe(5);
+    expect(leadBefore(prefs({ lead: 5, since: 0, before: null }), t)).toBe(5);
+    expect(leadBefore(prefs({ lead: 0, since: t - 1, before: null }), t)).toBe(0);
+    // Replaced before its own length passed: events may still wait on the one before.
+    expect(leadBefore(prefs({ lead: 30, since: t - 29 * 60_000, before: 5 }), t)).toBe(5);
+    expect(leadBefore(prefs({ lead: 30, since: t - 30 * 60_000, before: 5 }), t)).toBe(30);
+    // A longer one before a shorter one left nothing waiting.
+    expect(leadBefore(prefs({ lead: 5, since: t - 60_000, before: 30 }), t)).toBe(5);
+    // Replaced within a minute, it was only passed through: what I had before it stays, longer or shorter.
+    expect(leadBefore(prefs({ lead: 5, since: t - 59_999, before: 30 }), t)).toBe(30);
+    expect(leadBefore(prefs({ lead: 0, since: t - 200, before: 10 }), t)).toBe(10);
+    expect(leadBefore(prefs({ lead: 0, since: t - 60_000, before: 10 }), t)).toBe(0);
+    // After "Jamais": the usual ten minutes, or the shorter delay I had before it.
+    expect(leadBefore(prefs({ lead: null, since: t - 1000, before: 30 }), t)).toBe(10);
+    expect(leadBefore(prefs({ lead: null, since: t - 86_400_000, before: 1440 }), t)).toBe(10);
+    expect(leadBefore(prefs({ lead: null, since: t - 1000, before: 5 }), t)).toBe(5);
+    expect(leadBefore(prefs({ lead: null, since: t - 1000, before: 0 }), t)).toBe(0);
+    expect(leadBefore(prefs({ lead: null }), t)).toBe(10);
   });
 });
 
@@ -175,6 +242,50 @@ describe("rappels : quand prévenir", () => {
     expect(sentKey(allDay())).toBe("j1|@2026-11-30");
   });
 
+  it("un délai plus long choisi alors que l'événement est déjà dedans : il garde le délai d'avant, rien n'est dit tout de suite", () => {
+    // 12:52, the event is in 8 minutes; I had 5 minutes, I choose 10.
+    const since = at("2026-11-30T12:52:00.000Z");
+    const p = prefs({ lead: 10, since, before: 5 });
+    expect(due([event()], p, "2026-11-30T12:52:00.000Z")).toEqual([]);
+    expect(due([event()], p, "2026-11-30T12:54:59.999Z")).toEqual([]);
+    expect(due([event()], p, "2026-11-30T12:55:00.000Z")).toEqual([{ key: "e1|", minutes: 5 }]);
+    expect(due([event()], p, "2026-11-30T13:00:00.000Z")).toEqual([]);
+    // An event whose moment was still to come when I chose: ten minutes before, as chosen.
+    const next = event({ key: "e2|", start: "2026-11-30T13:02:00.000Z", end: "2026-11-30T14:00:00.000Z" });
+    expect(due([next], p, "2026-11-30T12:52:00.000Z")).toEqual([{ key: "e2|", minutes: 10 }]);
+    const far = event({ key: "e3|", start: "2026-11-30T13:30:00.000Z", end: "2026-11-30T14:00:00.000Z" });
+    expect(due([far], p, "2026-11-30T13:19:59.999Z")).toEqual([]);
+    expect(due([far], p, "2026-11-30T13:20:00.000Z")).toEqual([{ key: "e3|", minutes: 10 }]);
+
+    // "La veille" chosen at 12:52: today's events are not all told at once, each keeps its ten minutes;
+    // the one of tomorrow afternoon is told the day before.
+    const eve = prefs({ lead: 1440, since, before: 10 });
+    const tomorrow = event({ key: "e4|", start: "2026-12-01T15:00:00.000Z", end: "2026-12-01T16:00:00.000Z" });
+    const told = new Set([sentKey(event())]);
+    expect(due([event(), far, tomorrow], eve, "2026-11-30T12:52:00.000Z", told)).toEqual([]);
+    expect(due([event(), far, tomorrow], eve, "2026-11-30T13:19:59.999Z", told)).toEqual([]);
+    expect(due([event(), far, tomorrow], eve, "2026-11-30T13:20:00.000Z", told)).toEqual([{ key: "e3|", minutes: 10 }]);
+    // The one that starts in 8 minutes was due under the ten minutes I had: if it was missed, it is told.
+    expect(due([event(), far, tomorrow], eve, "2026-11-30T12:52:00.000Z")).toEqual([{ key: "e1|", minutes: 8 }]);
+    expect(due([tomorrow], eve, "2026-11-30T14:59:59.999Z")).toEqual([]);
+    expect(due([tomorrow], eve, "2026-11-30T15:00:00.000Z")).toEqual([{ key: "e4|", minutes: 1440 }]);
+    // I had "à l'heure": told when it starts.
+    const onTime = prefs({ lead: 30, since, before: 0 });
+    expect(due([event()], onTime, "2026-11-30T12:59:59.999Z")).toEqual([]);
+    expect(due([event()], onTime, "2026-11-30T13:00:00.000Z")).toEqual([{ key: "e1|", minutes: 0 }]);
+
+    // A shorter delay, or the same: the delay before changes nothing, an event inside it is due as always.
+    expect(due([event()], prefs({ lead: 5, since: at("2026-11-30T12:57:00.000Z"), before: 10 }), "2026-11-30T12:57:00.000Z")).toEqual([{ key: "e1|", minutes: 3 }]);
+    expect(due([event()], prefs({ lead: 10, since, before: 10 }), "2026-11-30T12:52:00.000Z")).toEqual([{ key: "e1|", minutes: 8 }]);
+    expect(due([event()], prefs({ lead: 0, since: at("2026-11-30T13:00:30.000Z"), before: 10 }), "2026-11-30T13:00:40.000Z")).toEqual([{ key: "e1|", minutes: 0 }]);
+    expect(due([event()], prefs({ lead: 10, since, before: null }), "2026-11-30T12:52:00.000Z")).toEqual([{ key: "e1|", minutes: 8 }]);
+    // What was already told under the delay before is not told again.
+    expect(due([event()], prefs({ lead: 30, since: at("2026-11-30T12:56:00.000Z"), before: 10 }), "2026-11-30T12:56:00.000Z", new Set([sentKey(event())]))).toEqual([]);
+    // The next reminder to wait for follows the same rule.
+    expect(nextDue([event()], [p], since, since + 30_000)).toBeNull();
+    expect(nextDue([event()], [p], at("2026-11-30T12:54:40.000Z"), at("2026-11-30T12:55:10.000Z"))).toBe(at("2026-11-30T12:55:00.000Z"));
+  });
+
   it("ignore un événement sans début valable ou qui finit avant de commencer", () => {
     const p = prefs({ lead: 10, allDay: true });
     const now = "2026-11-30T12:55:00.000Z";
@@ -191,6 +302,18 @@ describe("rappels : quand prévenir", () => {
     expect(due([allDay({ start: "2026-11-30T00:00:00.000Z" })], p, morning)).toEqual([]);
     expect(due([allDay({ end: "2026-11-29" })], p, morning)).toEqual([]);
     expect(due([allDay({ end: "" })], p, morning)).toEqual([]);
+    // Days that do not exist at all (not even read as another day), as a start or as an end: ignored, no error.
+    for (const day of ["2026-13-45", "0000-00-00", "9999-99-99", "2026-11-32", "2026-00-10"]) {
+      expect(due([allDay({ start: day })], p, morning)).toEqual([]);
+      expect(due([allDay({ end: day })], p, morning)).toEqual([]);
+      expect(dueWindow(allDay({ start: day, end: day }), p)).toBeNull();
+    }
+    for (const bad of [null, undefined, 20261130, {}]) {
+      expect(due([allDay({ start: bad as unknown as string })], p, morning)).toEqual([]);
+      expect(due([event({ start: bad as unknown as string })], p, now)).toEqual([]);
+    }
+    // Next to events that are right, they change nothing.
+    expect(due([allDay({ key: "j0|", start: "2026-13-45" }), allDay(), allDay({ key: "j2|", end: "2026-11-32" })], p, morning)).toEqual([{ key: "j1|", minutes: 0 }]);
     expect(dueWindow(event({ start: "x" }), p)).toBeNull();
   });
 
@@ -522,6 +645,79 @@ describe("rappels : la passe", () => {
     w.at("2026-11-30T09:00:00.000Z");
     await tick(w.deps);
     expect(w.sent).toHaveLength(1);
+  });
+
+  it("un délai plus long essayé un instant dans le menu ne prend pas le rappel du délai que je garde", async () => {
+    setPrefs(ana.id, { lead: 5, allDay: false, muted: [] }, at("2026-11-30T09:00:00.000Z"));
+    // The event is in 8 minutes: nothing yet with five minutes.
+    const w = world([event()], "2026-11-30T12:52:00.000Z");
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+    // I try "10 min avant", a pass comes, I go back to five.
+    setPrefs(ana.id, { lead: 10, allDay: false, muted: [] }, w.now);
+    w.at("2026-11-30T12:52:10.000Z");
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+    setPrefs(ana.id, { lead: 5, allDay: false, muted: [] }, w.now);
+    w.at("2026-11-30T12:54:50.000Z");
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+    // Five minutes before, on time (between two passes), once.
+    expect(w.timers.map((t) => t.ms)).toEqual([10_000]);
+    w.at("2026-11-30T12:55:00.000Z");
+    w.timers[0].run();
+    expect(w.sent.map((s) => [s.reminder.title, s.reminder.minutes])).toEqual([["Point équipe", 5]]);
+    w.at("2026-11-30T12:55:20.000Z");
+    await tick(w.deps);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("« La veille » choisie le matin : pas une rafale pour toute la journée, chaque événement à son heure, une fois", async () => {
+    const noon = event({ key: "e2|", id: "e2", title: "Déjeuner", start: "2026-11-30T11:00:00.000Z", end: "2026-11-30T12:00:00.000Z" });
+    const tomorrow = event({ key: "e3|", id: "e3", title: "Tournage", start: "2026-12-01T07:30:00.000Z", end: "2026-12-01T16:00:00.000Z" });
+    const dayAfter = event({ key: "e4|", id: "e4", title: "Montage", start: "2026-12-02T08:00:00.000Z", end: "2026-12-02T09:00:00.000Z" });
+    const w = world([noon, event(), tomorrow, dayAfter], "2026-11-30T08:00:00.000Z");
+    // Ana never chose (ten minutes); at 09:00 in Zurich she takes "La veille".
+    setPrefs(ana.id, { lead: 1440, allDay: false, muted: [] }, w.now);
+    await tick(w.deps);
+    expect(w.sent).toEqual([]);
+    expect(w.pushes).toEqual([]);
+    const heard = async (t: string) => {
+      w.at(t);
+      await tick(w.deps);
+      return w.sent.map((s) => [s.reminder.title, s.reminder.minutes]);
+    };
+    expect(await heard("2026-11-30T10:49:50.000Z")).toEqual([]);
+    expect(await heard("2026-11-30T10:50:10.000Z")).toEqual([["Déjeuner", 10]]);
+    expect(await heard("2026-11-30T12:50:10.000Z")).toEqual([["Déjeuner", 10], ["Point équipe", 10]]);
+    // Tomorrow 08:30 was inside the day when she chose: ten minutes before. The day after was not: the day before.
+    expect(await heard("2026-12-01T07:19:50.000Z")).toHaveLength(2);
+    expect(await heard("2026-12-01T07:20:10.000Z")).toEqual([["Déjeuner", 10], ["Point équipe", 10], ["Tournage", 10]]);
+    expect(await heard("2026-12-01T07:59:50.000Z")).toHaveLength(3);
+    expect(await heard("2026-12-01T08:00:10.000Z")).toEqual([["Déjeuner", 10], ["Point équipe", 10], ["Tournage", 10], ["Montage", 1440]]);
+    expect(await heard("2026-12-01T08:05:10.000Z")).toHaveLength(4);
+    expect(w.pushes).toHaveLength(4);
+  });
+
+  it("un événement illisible ne prive personne des autres rappels", async () => {
+    store.setModuleAccess("agenda", bob.id, true);
+    setPrefs(ana.id, { lead: 10, allDay: true, muted: [] }, 0);
+    // A day that does not exist, and an event nothing can be said of: Alfred should never return them.
+    const broken = event({ key: "e0|", id: "e0", title: "Cassé", location: undefined as unknown as string });
+    const w = world([allDay({ key: "j0|", start: "2026-13-45", end: "2026-13-46" }), broken, event()], "2026-11-30T12:50:10.000Z");
+    await expect(tick(w.deps)).resolves.toBeUndefined();
+    expect(w.sent.map((s) => [s.userId, s.reminder.title])).toEqual([[ana.id, "Point équipe"], [bob.id, "Point équipe"]]);
+    // What could not be told was not noted as told.
+    expect(store.db().prepare("select key from calendar_reminded order by user_id = ? desc").all(ana.id)).toEqual([{ key: "e1|@2026-11-30T13:00:00.000Z" }, { key: "e1|@2026-11-30T13:00:00.000Z" }]);
+    // A send that fails for one event leaves the next one alone.
+    const second = world([event({ key: "e5|", id: "e5", title: "Premier" }), event({ key: "e6|", id: "e6", title: "Second" })], "2026-11-30T12:51:10.000Z");
+    const publish = second.deps.publish;
+    second.deps.publish = (e, audience) => {
+      if (e.type === "reminder" && e.reminder.title === "Premier") throw new Error("le flux a lâché");
+      publish(e, audience);
+    };
+    await expect(tick(second.deps)).resolves.toBeUndefined();
+    expect(second.sent.map((s) => [s.userId, s.reminder.title])).toEqual([[ana.id, "Second"], [bob.id, "Second"]]);
   });
 
   it("oublie ce qui a été envoyé il y a plus d'une semaine, pas avant", async () => {
