@@ -651,7 +651,7 @@ export function ringingCalls(userId: string, nowMs = Date.now()): RingingCall[] 
     if (seen.has(r.conversation_id)) return [];
     seen.add(r.conversation_id);
     const call = callOf(r.call);
-    return call && ringAudience(r.conversation_id, r.user_id).includes(userId) ? [{ call, conversationId: r.conversation_id, messageId: r.id, fromId: r.user_id, at: r.created_at }] : [];
+    return call && ringAudience(r.conversation_id, r.user_id).includes(userId) ? [{ call, conversationId: r.conversation_id, messageId: r.id, fromId: r.user_id, at: r.created_at, ringsFor: Math.max(0, RING_MS - (nowMs - Date.parse(r.created_at))) }] : [];
   });
 }
 

@@ -46,8 +46,19 @@ export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" |
 /** What Lamio's call screen needs to enter a room: the video server, a short-lived token, and the room's page in Alfred as a way out. */
 export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
 
-/** A call that is ringing for me: started by someone else, a moment ago, in a conversation that rings (direct or private). */
-export type RingingCall = { call: CallInfo; conversationId: string; messageId: number; fromId: string; at: string };
+/**
+ * A call that is ringing for me: started by someone else, a moment ago, in a conversation that rings
+ * (direct or private). `ringsFor`: how long it still rings, in milliseconds, counted by the server
+ * (the clock of a device may be off: the page counts from the moment it got this).
+ */
+export type RingingCall = { call: CallInfo; conversationId: string; messageId: number; fromId: string; at: string; ringsFor: number };
+
+/**
+ * What starting a call in a conversation answers: the call (a new one, or the one that was already
+ * ringing there for me: then I answer it instead of calling across it), who it rings, and my entry
+ * into its room.
+ */
+export type StartedCall = { call: CallInfo; rings: string[]; entry: CallEntry };
 
 export type Conversation = {
   id: string;
