@@ -1,5 +1,6 @@
 import "server-only";
-import type { CalendarData, CalendarEvent, CalendarSource, EventInput, RepeatRule } from "@/lib/types";
+import { videoRoom } from "@/lib/calendar";
+import type { CalendarBooking, CalendarData, CalendarEvent, CalendarSource, EventInput, RepeatRule } from "@/lib/types";
 
 /**
  * The calendar of Alfred, shown inside Lamio without copying it.
@@ -81,6 +82,9 @@ type RawEvent = {
   recurring: boolean;
 };
 
+/** A booking of Alfred (GET /api/v1/bookings): only what the Calendrier tab shows of it. */
+type RawBooking = { status?: unknown; typeName?: unknown; name?: unknown; email?: unknown; phone?: unknown; eventId?: unknown; videoUrl?: unknown };
+
 const SOURCES: CalendarSource[] = ["local", "caldav"];
 const REPEATS: RepeatRule[] = ["none", "daily", "weekly", "monthly", "yearly", "custom"];
 const str = (v: unknown, max = 4000) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -90,11 +94,23 @@ const color = (v: unknown) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test
 export async function readCalendar(start: Date, end: Date, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env): Promise<CalendarData> {
   const config = alfredConfig(env);
   const q = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
-  const [calendars, events] = await Promise.all([call<RawCalendar[]>("/api/v1/calendars", fetcher, env), call<RawEvent[]>(`/api/v1/events?${q}`, fetcher, env)]);
+  const [calendars, events, bookings] = await Promise.all([
+    call<RawCalendar[]>("/api/v1/calendars", fetcher, env),
+    call<RawEvent[]>(`/api/v1/events?${q}`, fetcher, env),
+    // Who took an appointment: a detail of some events. The calendar shows without it.
+    call<RawBooking[]>(`/api/v1/bookings?${q}`, fetcher, env).catch(() => []),
+  ]);
   if (!Array.isArray(calendars) || !Array.isArray(events)) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  const booked = new Map<string, CalendarBooking>();
+  for (const b of Array.isArray(bookings) ? bookings : []) {
+    if (!b || typeof b.eventId !== "string" || b.status === "cancelled") continue;
+    const videoUrl = typeof b.videoUrl === "string" && config && b.videoUrl.startsWith(`${config.url}/v/`) ? b.videoUrl.slice(0, 300) : null;
+    booked.set(b.eventId, { typeName: str(b.typeName, 120), name: str(b.name, 120), email: str(b.email, 200), phone: str(b.phone, 60), videoUrl });
+  }
   return {
     alfredUrl: config?.url ?? "",
     writable: !!config?.writable,
+    video: !!config?.writable,
     calendars: calendars.map((c) => ({
       id: str(c.id, 200),
       name: str(c.name, 120) || "Calendrier",
@@ -119,6 +135,7 @@ export async function readCalendar(start: Date, end: Date, fetcher: Fetcher = fe
           location: str(e.location, 500),
           description: str(e.description),
           recurring: !!e.recurring,
+          ...(booked.has(e.id) && { booking: booked.get(e.id) }),
         }),
       ),
   };
@@ -170,6 +187,31 @@ export async function createCallRoom(title: string, fetcher: Fetcher = fetch, en
   const room = await call<{ slug: string; title: string }>("/api/v1/video/rooms", fetcher, env, "POST", { title: title.slice(0, 120) });
   if (!room || typeof room.slug !== "string" || !validSlug(room.slug)) throw new AlfredError("Réponse d'Alfred illisible", 502);
   return { slug: room.slug, title: typeof room.title === "string" ? room.title : title };
+}
+
+/**
+ * A video room for an event of the calendar ("Ajouter une visio"), as Alfred's own event form does:
+ * with the event's hours, so the room does not expire like the room of an instant call. Its link
+ * goes into the event (its place, or its notes), where Alfred and Lamio both find it again.
+ */
+export async function createEventRoom(title: string, start: string, end: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env) {
+  const config = alfredConfig(env);
+  const room = await call<{ slug: string; url: string }>("/api/v1/video/rooms", fetcher, env, "POST", { title: title.slice(0, 120), start, end });
+  if (!config || !room || typeof room.slug !== "string" || !validSlug(room.slug) || room.url !== `${config.url}/v/${room.slug}`) throw new AlfredError("Réponse d'Alfred illisible", 502);
+  return { slug: room.slug, url: room.url };
+}
+
+/**
+ * Whether a video room belongs to an event of the calendar around this instant: what lets someone
+ * who sees the calendar enter the room from Lamio's call screen, without the waiting room.
+ */
+export async function eventHasRoom(slug: string, at: Date, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env) {
+  const config = alfredConfig(env);
+  if (!config) return false;
+  const DAY = 86_400_000;
+  // Two days each way: an all-day event is a date, read in the browser's time zone.
+  const { events } = await readCalendar(new Date(at.getTime() - 2 * DAY), new Date(at.getTime() + 2 * DAY), fetcher, env);
+  return events.some((e) => videoRoom(e, config.url)?.slug === slug);
 }
 
 export async function callStatus(slug: string, fetcher: Fetcher = fetch, env: Record<string, string | undefined> = process.env) {

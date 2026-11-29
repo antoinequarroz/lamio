@@ -138,14 +138,56 @@ export type CalendarEvent = {
   location: string;
   description: string;
   recurring: boolean;
+  /** The event is an appointment taken on Alfred's booking page: who took it. */
+  booking?: CalendarBooking;
+};
+
+/** An online appointment (Alfred › Rendez-vous) behind an event of the calendar. */
+export type CalendarBooking = {
+  /** The kind of appointment ("Premier contact", "Séance photo"…). */
+  typeName: string;
+  name: string;
+  email: string;
+  phone: string;
+  /** Alfred's video room for this appointment, when it takes place online. Its host is Alfred's account. */
+  videoUrl: string | null;
 };
 
 export type CalendarData = {
   alfredUrl: string;
   /** Lamio may create and edit events (its token of Alfred allows writing). */
   writable: boolean;
+  /** Calls are plugged in: an event can be given a video room, and its room opens in Lamio's call screen. */
+  video: boolean;
   calendars: CalendarInfo[];
   events: CalendarEvent[];
+};
+
+/** An event that is about to start, as the server announces it (calendar reminders). */
+export type EventReminder = {
+  /** The event and its occurrence, as in CalendarEvent. */
+  key: string;
+  id: string;
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string;
+  /** Minutes left before it starts when this was sent (0: it starts now). */
+  minutes: number;
+  /** The slug of its video room in Alfred, when it has one: "Rejoindre" opens Lamio's call screen. */
+  room: string | null;
+};
+
+/** My choices for the calendar's reminders (kept on the server: they follow me from the Mac to the iPhone). */
+export type ReminderPrefs = {
+  /** Minutes before an event starts; null: no reminders. */
+  lead: number | null;
+  /** Events that last the whole day are announced in the morning. */
+  allDay: boolean;
+  /** Calendars left out of the reminders. */
+  muted: string[];
 };
 
 /** What the Calendrier tab sends to create or edit an event. Dates for all-day events, end excluded. */
@@ -168,6 +210,8 @@ export type ServerEvent =
   | { type: "refresh" }
   /** Something happened to a call that rings: someone declined it, or I answered it on another device. */
   | { type: "call"; slug: string; action: "declined" | "answered"; userId: string }
+  /** An event of the calendar is about to start. */
+  | { type: "reminder"; reminder: EventReminder }
   /** My mailbox changed (new mails, flags, folders) or its connection status did. */
   | { type: "mail"; status: MailStatus; folders: string[]; live?: boolean; added?: MailSummary[]; alert?: MailSummary[]; sent?: { id: string; error?: string }; reminder?: MailReminder };
 

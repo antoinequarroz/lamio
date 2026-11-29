@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef } from "react";
 import { toast, Toaster } from "sonner";
 import { registerIosPush } from "@/lib/ios-push";
+import { onNativeOpen } from "@/lib/native";
 import { deviceNotify } from "@/lib/notifications";
 import { AppProvider, useApp } from "@/lib/store";
 import { useStored } from "@/lib/use-stored";
@@ -13,6 +14,7 @@ import { useEdgeSwipe } from "@/lib/swipe-back";
 import type { Conversation } from "@/lib/types";
 import { APP_VERSION } from "@/lib/brand";
 import { APP_NAME, cn, moduleLink } from "@/lib/utils";
+import { ReminderNotifier } from "./calendar/reminder-notifier";
 import { CallWindow } from "./call";
 import { CommandMenu } from "./command-menu";
 import { NewChannelDialog, NewDmDialog } from "./dialogs";
@@ -92,6 +94,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       </main>
       <CommandMenu />
       <Notifier />
+      <ReminderNotifier />
       <CallWindow />
       {dialog === "channel" && <NewChannelDialog onClose={() => setDialog(null)} />}
       {dialog === "dm" && <NewDmDialog onClose={() => setDialog(null)} />}
@@ -260,6 +263,9 @@ function Notifier() {
   latest.current = { conversations, userById, titleOf };
   const pathname = useRef("");
   pathname.current = usePathname();
+
+  // A notification of the iPhone was touched: the app opens on what it was about.
+  useEffect(() => onNativeOpen((path) => router.push(path)), [router]);
 
   useEffect(
     () =>

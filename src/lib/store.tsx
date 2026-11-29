@@ -28,8 +28,12 @@ type Store = AppState & {
   setDialog: (dialog: "channel" | "dm" | null) => void;
   /** The call I am in, shown by Lamio's call screen, if any. */
   call: OpenCall | null;
-  /** Enters a call (asks the server for my entry). `video` false: join with the camera off. False when it could not. */
-  joinCall: (call: CallInfo, opts?: { video?: boolean; conversationId?: string; rings?: string[] }) => Promise<boolean>;
+  /**
+   * Enters a call (asks the server for my entry). `video` false: join with the camera off.
+   * `eventAt`: the call is the video room of an event of the calendar, which starts then.
+   * False when it could not.
+   */
+  joinCall: (call: CallInfo, opts?: { video?: boolean; conversationId?: string; rings?: string[]; eventAt?: string }) => Promise<boolean>;
   /** Starts a call in a conversation, audio or video, and enters it. */
   startCall: (conversationId: string, video: boolean) => Promise<void>;
   leaveCall: () => void;
@@ -65,7 +69,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     inCall.current = true;
     try {
-      const entry = await api<CallEntry>(`/api/calls/${encodeURIComponent(info.slug)}/join`, { method: "POST" });
+      // A call of a conversation is open to who reads the conversation; the room of an event, to who sees the calendar.
+      const entry = opts?.eventAt
+        ? await api<CallEntry>(`/api/calendar/video/${encodeURIComponent(info.slug)}/join`, { method: "POST", json: { at: opts.eventAt } })
+        : await api<CallEntry>(`/api/calls/${encodeURIComponent(info.slug)}/join`, { method: "POST" });
       setCall({ slug: info.slug, title: info.title, video: opts?.video ?? info.video !== false, entry, conversationId: opts?.conversationId ?? null, rings: opts?.rings ?? [] });
       // The invitation to this call, if it is still on screen, has been answered.
       toast.dismiss(`call:${info.slug}`);

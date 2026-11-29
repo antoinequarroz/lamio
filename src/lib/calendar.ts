@@ -130,3 +130,20 @@ export function timeLabel(e: CalendarEvent) {
   if (sameDay(start, end) || (end.getTime() - start.getTime() <= DAY_MS && end.getHours() === 0 && end.getMinutes() === 0)) return `${t(e.start)} – ${t(e.end)}`;
   return `${start.toLocaleDateString("fr-CH", { day: "numeric", month: "short" })} ${t(e.start)} – ${end.toLocaleDateString("fr-CH", { day: "numeric", month: "short" })} ${t(e.end)}`;
 }
+
+/** A link to one of Alfred's video rooms, as Alfred writes it in an event ("…/v/abcd-efgh-ijkl"). */
+const ROOM_LINK = /https?:\/\/[^\s<>"']+\/v\/([a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4})(?![a-z0-9-])/g;
+
+/**
+ * The video room of an event: the link Alfred (or Lamio's "Ajouter une visio") wrote in its place
+ * or its notes. Only a room of this Alfred counts (`alfredUrl`): a look-alike link to another site
+ * stays a plain link.
+ */
+export function videoRoom(e: Pick<CalendarEvent, "location" | "description">, alfredUrl: string): { url: string; slug: string } | null {
+  const home = alfredUrl.replace(/\/+$/, "");
+  if (!home) return null;
+  for (const m of `${e.location}\n${e.description}`.matchAll(ROOM_LINK)) {
+    if (m[0] === `${home}/v/${m[1]}`) return { url: m[0], slug: m[1] };
+  }
+  return null;
+}
