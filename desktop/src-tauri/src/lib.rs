@@ -4,7 +4,9 @@
 // lui passe la fenêtre. Une mise à jour du serveur met donc à jour l'app. Si le serveur est
 // injoignable, la page le dit et réessaie, au lieu de laisser une fenêtre blanche.
 // Pour viser un autre serveur : LAMIO_URL=https://… npm run build
-use tauri::{webview::NewWindowResponse, AppHandle, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    webview::NewWindowResponse, AppHandle, Runtime, Url, WebviewUrl, WebviewWindowBuilder,
+};
 use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_URL: &str = "https://lamio.postmelo.ch";
@@ -83,7 +85,9 @@ mod push {
         if token.is_null() {
             return;
         }
-        let token = unsafe { CStr::from_ptr(token) }.to_string_lossy().to_lowercase();
+        let token = unsafe { CStr::from_ptr(token) }
+            .to_string_lossy()
+            .to_lowercase();
         if let Ok(mut slot) = TOKEN.lock() {
             *slot = Some(token);
         }
@@ -125,19 +129,24 @@ pub fn run() {
             push::attach(app.handle());
             let for_new_window = app.handle().clone();
             let for_navigation = app.handle().clone();
-            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            let builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
             #[cfg(mobile)]
             let builder = builder.initialization_script(SAME_WINDOW_LINKS);
             // On the iPhone the window is the whole screen: a size would shrink it.
             #[cfg(desktop)]
-            let builder = builder.inner_size(1240.0, 820.0).min_inner_size(420.0, 560.0);
+            let builder = builder
+                .inner_size(1240.0, 820.0)
+                .min_inner_size(420.0, 560.0);
             // Each time a Lamio page has loaded, it gets the push token if iOS already gave one.
             #[cfg(target_os = "ios")]
             let builder = {
                 let lamio = host.clone();
                 builder.on_page_load(move |window, payload| {
                     let on_lamio = payload.url().host_str().map(str::to_owned) == lamio;
-                    if on_lamio && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    if on_lamio
+                        && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                    {
                         if let Some(js) = push::script() {
                             let _ = window.eval(&js);
                         }
@@ -157,7 +166,9 @@ pub fn run() {
                 .on_navigation(move |url| {
                     // The waiting page is served by the app itself (tauri://localhost).
                     let target = url.host_str().map(str::to_owned);
-                    let inside = matches!(url.scheme(), "about" | "tauri") || target == host || (target.is_some() && target == account);
+                    let inside = matches!(url.scheme(), "about" | "tauri")
+                        || target == host
+                        || (target.is_some() && target == account);
                     if !inside {
                         open_in_browser(&for_navigation, url);
                     }
