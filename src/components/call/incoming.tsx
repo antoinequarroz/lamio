@@ -10,7 +10,7 @@ import type { CallStatus, RingingCall } from "@/lib/types";
 import { api, cn, ofName } from "@/lib/utils";
 import { Face } from "./face";
 import { startTone, unlockSound } from "./ring";
-import { GRACE_MS, RING_MS, ringEnd, ringLook, someoneIn, worthJoining } from "./rules";
+import { declinedBy, GRACE_MS, RING_MS, ringEnd, ringLook, someoneIn, worthJoining } from "./rules";
 
 /** How often a call that rings here looks at its room. */
 const STATUS_MS = 4_000;
@@ -265,6 +265,9 @@ export function CallRinger() {
         if (rangFor < GRACE_MS) continue;
         look(slug).then((s) => {
           if (done.current.has(slug) || answering.current.has(slug)) return;
+          // Declined on another of my devices, and the event that said so was lost in a cut: it
+          // rings no more here, and its caller hanging up after that makes no missed call of it.
+          if (declinedBy(s, me.id)) return drop(slug);
           const seen = ringLook(s, rangFor, empties.current.get(slug) ?? 0);
           empties.current.set(slug, seen.empties);
           if (seen.over) missed(r);
@@ -277,7 +280,7 @@ export function CallRinger() {
       clearInterval(timer);
       clearTimeout(last);
     };
-  }, [ringing, settle, missed]);
+  }, [ringing, settle, missed, drop, me.id]);
 
   const shown = ringing.filter((r) => !pending.includes(r.call.slug) && r.call.slug !== open?.slug);
   /** In a call already, or on my way into one: a call that rings is a small card, and makes no sound. */

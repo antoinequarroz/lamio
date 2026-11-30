@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CallStatus } from "@/lib/types";
 import { RING_MS as SERVER_RING_MS } from "@/server/db";
-import { EMPTY_MS, GRACE_MS, LAG_MS, RING_MS, cardView, othersTalk, ringEnd, ringLook, ringsIn, someoneIn, worthJoining } from "./rules";
+import { EMPTY_MS, GRACE_MS, LAG_MS, RING_MS, cardView, declinedBy, othersTalk, ringEnd, ringLook, ringsIn, someoneIn, worthJoining } from "./rules";
 
 /** L'état d'un appel tel que le serveur le donne : ouvert, une personne dedans, sauf ce qui est dit. */
 const state = (over: Partial<CallStatus> = {}): CallStatus => ({ status: "open", live: 1, cancelled: false, declined: [], ...over });
@@ -46,6 +46,17 @@ describe("un appel qui sonne ici : est-il terminé ?", () => {
 
   it("un nombre de personnes inconnu n'est pas une salle vide", () => {
     expect(ringLook(state({ live: null }), 30_000, 1)).toEqual({ over: false, empties: 0 });
+  });
+
+  it("refusé par moi sur un autre appareil : l'état de l'appel le dit, pour moi et pour personne d'autre", () => {
+    expect(declinedBy(state({ declined: ["lea", "moi"] }), "moi")).toBe(true);
+    // Même annulé ensuite par celui qui appelait : c'est le refus qui compte.
+    expect(declinedBy(state({ status: "ended", live: 0, cancelled: true, declined: ["moi"] }), "moi")).toBe(true);
+    expect(declinedBy(state({ declined: ["lea"] }), "moi")).toBe(false);
+    expect(declinedBy(state(), "moi")).toBe(false);
+    // Un état sans la liste des refus, ou illisible : rien n'est su.
+    expect(declinedBy({ status: "open", live: 1 }, "moi")).toBe(false);
+    expect(declinedBy(null, "moi")).toBe(false);
   });
 });
 

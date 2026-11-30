@@ -41,6 +41,13 @@ export const othersTalk = (status: CallStatus | null) => !!status && !status.can
 export const worthJoining = (status: CallStatus, after: number) => !status.cancelled && (status.status === "open" || status.status === "upcoming") && ((status.live ?? 0) > 0 || after < EMPTY_MS);
 
 /**
+ * This person declined the call, on any of their devices. When it is me, on another device, and what
+ * said so never got here (a cut of the live events), the state of the call is what says it: it rings
+ * no more on this device either, and is no call I missed.
+ */
+export const declinedBy = (status: CallStatus | null, id: string) => !!status?.declined?.includes(id);
+
+/**
  * A device counts a ring a little longer than the server does (what was left to ring took a moment
  * to get here): a call the server no longer lists with this little left here, or less, rang its time.
  */
@@ -53,8 +60,8 @@ export const LAG_MS = 3_000;
  * `missed`: a missed call. `on`: others talk in it, it can still be joined. `quiet`: nothing to say.
  */
 export function ringEnd(status: CallStatus | null, left: number, meId: string, direct: boolean): "missed" | "on" | "quiet" {
-  // Refused on another of my devices: not a call I missed.
-  if (status?.declined?.includes(meId)) return "quiet";
+  // Declined on another of my devices: not a call I missed.
+  if (declinedBy(status, meId)) return "quiet";
   // Its caller gave up before anyone was there.
   if (status?.cancelled) return "missed";
   // It rang its time.
