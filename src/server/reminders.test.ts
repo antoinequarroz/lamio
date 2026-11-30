@@ -11,6 +11,8 @@ import { type Choice, claim, DEFAULT_PREFS, type Deps, dueReminders, dueWindow, 
 
 const ALFRED = "https://alfred.exemple.ch";
 const at = (iso: string) => Date.parse(iso);
+/** A moment before every scenario of the pass: the choices are made before the events they remind of, whatever today is. */
+const BEFORE = at("2026-11-30T09:00:00.000Z");
 
 /** Monday 30 November 2026, 14:00 – 15:00 in Zurich (UTC+1 in winter). */
 const event = (over: Partial<CalendarEvent> = {}): CalendarEvent => ({ key: "e1|", id: "e1", occurrenceId: null, repeat: "none", calendarId: "local:travail", title: "Point équipe", start: "2026-11-30T13:00:00.000Z", end: "2026-11-30T14:00:00.000Z", allDay: false, location: "", description: "", recurring: false, ...over });
@@ -591,7 +593,7 @@ describe("rappels : la passe", () => {
     await tick(w.deps);
     expect(w.reads).toEqual([]);
     w.plugged = true;
-    setPrefs(ana.id, { lead: null, allDay: true, muted: [] });
+    setPrefs(ana.id, { lead: null, allDay: true, muted: [] }, BEFORE);
     await tick(w.deps);
     expect(w.reads).toEqual([]);
     expect(w.sent).toEqual([]);
@@ -600,10 +602,10 @@ describe("rappels : la passe", () => {
   it("une lecture pour tout le monde ; chacun selon ses réglages, et seulement ceux qui voient le calendrier", async () => {
     const cleo = store.createUser({ email: "cleo@exemple.ch", name: "Cleo", role: "member", salt: "s", hash: "h" })!;
     store.setModuleAccess("agenda", bob.id, true);
-    setPrefs(ana.id, { lead: 30, allDay: false, muted: [] });
-    setPrefs(bob.id, { lead: 10, allDay: false, muted: ["local:famille"] });
+    setPrefs(ana.id, { lead: 30, allDay: false, muted: [] }, BEFORE);
+    setPrefs(bob.id, { lead: 10, allDay: false, muted: ["local:famille"] }, BEFORE);
     // Cleo wants reminders but was not given the calendar.
-    setPrefs(cleo.id, { lead: 60, allDay: true, muted: [] });
+    setPrefs(cleo.id, { lead: 60, allDay: true, muted: [] }, BEFORE);
     const family = event({ key: "e2|", id: "e2", calendarId: "local:famille", title: "Dîner" });
     const w = world([event(), family], "2026-11-30T12:30:05.000Z");
     await tick(w.deps);
@@ -658,7 +660,7 @@ describe("rappels : la passe", () => {
   });
 
   it("ce qui tombe entre deux passes part à l'heure, sans relire Alfred", async () => {
-    setPrefs(ana.id, { lead: 0, allDay: false, muted: [] });
+    setPrefs(ana.id, { lead: 0, allDay: false, muted: [] }, BEFORE);
     const second = event({ key: "e2|", id: "e2", title: "Appel", start: "2026-11-30T13:00:15.000Z", end: "2026-11-30T13:30:00.000Z" });
     const w = world([event(), second], "2026-11-30T12:59:50.000Z");
     await tick(w.deps);
@@ -684,7 +686,7 @@ describe("rappels : la passe", () => {
   });
 
   it("les journées entières le matin, pour qui les a demandées", async () => {
-    setPrefs(ana.id, { lead: 10, allDay: true, muted: [] });
+    setPrefs(ana.id, { lead: 10, allDay: true, muted: [] }, BEFORE);
     const w = world([allDay({ location: "Lausanne" })], "2026-11-30T06:59:50.000Z");
     await tick(w.deps);
     expect(w.sent).toEqual([]);
