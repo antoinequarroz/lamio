@@ -283,7 +283,7 @@ export function EventDialog({ draft, calendars, alfredUrl, video = false, writab
 
         {!writable && <p className="text-[12.5px] text-ink-3">Lamio lit Alfred sans pouvoir y écrire : rien ne peut être enregistré d&apos;ici.</p>}
         {/* On a phone the form can be taller than its sheet: its buttons stay in sight at the bottom, the fields scroll under them. */}
-        <div className="mt-1 flex items-center gap-2 max-md:sticky max-md:bottom-[calc(env(safe-area-inset-bottom)+20px)] max-md:z-10 max-md:-mx-5 max-md:border-t max-md:border-line max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:after:absolute max-md:after:inset-x-0 max-md:after:top-full max-md:after:h-[calc(env(safe-area-inset-bottom)+21px)] max-md:after:bg-surface">
+        <div className="mt-1 flex items-center gap-2 max-md:mt-4 max-md:sticky max-md:bottom-[calc(env(safe-area-inset-bottom)+20px)] max-md:z-10 max-md:-mx-5 max-md:border-t max-md:border-line max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:after:absolute max-md:after:inset-x-0 max-md:after:top-full max-md:after:h-[calc(env(safe-area-inset-bottom)+21px)] max-md:after:bg-surface">
           {event && writable && (
             <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy} className={big}>
               <Trash2 className="size-3.5" />
