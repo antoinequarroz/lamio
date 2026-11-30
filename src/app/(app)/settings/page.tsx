@@ -1,12 +1,15 @@
 "use client";
 
-import { Bell, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Sun, UserRound, Users } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Sun, UserRound, Users } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MailSettings } from "@/components/mail-settings";
 import { Avatar, Button, Card, CardTitle, Field, inputClass, PageHeader, Switch } from "@/components/ui";
 import { setNotifications, useNotificationState } from "@/lib/notifications";
 import { useApp } from "@/lib/store";
+import { useSwipeBack } from "@/lib/swipe-back";
 import { setTheme, type Theme, useTheme } from "@/lib/theme";
 import { api, cn } from "@/lib/utils";
 
@@ -16,14 +19,15 @@ const THEMES: { value: Theme; label: string; Icon: typeof Sun }[] = [
   { value: "dark", label: "Sombre", Icon: Moon },
 ];
 
+// `tint`: the square behind the icon in the phone's list, as in the iPhone's Settings.
 const SECTIONS = [
-  { id: "profil", label: "Profil", Icon: UserRound },
-  { id: "apparence", label: "Apparence", Icon: Palette },
-  { id: "notifications", label: "Notifications", Icon: Bell },
-  { id: "mails", label: "Mails", Icon: Mail },
-  { id: "mot-de-passe", label: "Mot de passe", Icon: KeyRound },
-  { id: "membres", label: "Membres", Icon: Users, admin: true },
-  { id: "session", label: "Session", Icon: LogOut },
+  { id: "profil", label: "Profil", Icon: UserRound, tint: "#6f42e6" },
+  { id: "apparence", label: "Apparence", Icon: Palette, tint: "#2f5bff" },
+  { id: "notifications", label: "Notifications", Icon: Bell, tint: "#dc3a2f" },
+  { id: "mails", label: "Mails", Icon: Mail, tint: "#0b7480" },
+  { id: "mot-de-passe", label: "Mot de passe", Icon: KeyRound, tint: "#8c8880" },
+  { id: "membres", label: "Membres", Icon: Users, tint: "#1f9d55", admin: true },
+  { id: "session", label: "Session", Icon: LogOut, tint: "#c98a04" },
 ];
 
 export default function SettingsPage() {
@@ -47,10 +51,20 @@ export default function SettingsPage() {
     return () => io.disconnect();
   }, [me.role]);
 
+  // On a phone, as the iPhone's Settings: a list first, then one screen per section (?s=…), back by the chevron or a swipe.
+  const router = useRouter();
+  const params = useSearchParams();
+  const open = sections.find((x) => x.id === params.get("s")) ?? null;
+  useSwipeBack(open ? () => router.replace("/settings", { scroll: false }) : null);
+  const only = (id: string) => (open && open.id !== id ? "max-md:hidden" : undefined);
+
   return (
     <>
+      <MobileSettings sections={sections} open={open} />
+      <div className="max-md:hidden">
       <PageHeader title="Réglages" subtitle="Ton profil, l'apparence de Lamio, tes mails et ton équipe." />
-      <div ref={scroller} className="scroll-thin flex-1 overflow-y-auto px-7 pt-6 pb-16 max-md:p-4">
+      </div>
+      <div ref={scroller} className={cn("scroll-thin flex-1 overflow-y-auto px-7 pt-6 pb-16 max-md:p-4", !open && "max-md:hidden")}>
         <div className="mx-auto flex max-w-[880px] gap-10">
           <nav aria-label="Sommaire des réglages" className="sticky top-0 flex h-fit w-[180px] shrink-0 flex-col gap-px max-lg:hidden">
             {sections.map(({ id, label, Icon }) => (
@@ -66,27 +80,27 @@ export default function SettingsPage() {
             ))}
           </nav>
           <div className="flex min-w-0 max-w-[640px] flex-1 flex-col gap-4">
-            <Section id="profil">
+            <Section id="profil" className={only("profil")}>
               <Profile />
             </Section>
-            <Section id="apparence">
+            <Section id="apparence" className={only("apparence")}>
               <Appearance />
             </Section>
-            <Section id="notifications">
+            <Section id="notifications" className={only("notifications")}>
               <Notifications />
             </Section>
-            <Section id="mails">
+            <Section id="mails" className={only("mails")}>
               <MailSettings />
             </Section>
-            <Section id="mot-de-passe">
+            <Section id="mot-de-passe" className={only("mot-de-passe")}>
               <Password />
             </Section>
             {me.role === "admin" && (
-              <Section id="membres">
+              <Section id="membres" className={only("membres")}>
                 <Members />
               </Section>
             )}
-            <Section id="session">
+            <Section id="session" className={only("session")}>
               <Session />
             </Section>
           </div>
@@ -96,11 +110,58 @@ export default function SettingsPage() {
   );
 }
 
-function Section({ id, children }: { id: string; children: React.ReactNode }) {
+function Section({ id, className, children }: { id: string; className?: string; children: React.ReactNode }) {
   return (
-    <section id={id} data-section className="scroll-mt-2">
+    <section id={id} data-section className={cn("scroll-mt-2", className)}>
       {children}
     </section>
+  );
+}
+
+/** The phone's Settings: a grouped list (me on top, then the sections), or the header of the open section. */
+function MobileSettings({ sections, open }: { sections: typeof SECTIONS; open: (typeof SECTIONS)[number] | null }) {
+  const { me } = useApp();
+  if (open)
+    return (
+      <header className="flex h-12 shrink-0 items-center border-b border-line px-1 md:hidden">
+        <Link href="/settings" replace className="press flex h-10 items-center rounded-lg pr-2 text-[16px] text-accent">
+          <ChevronLeft className="size-7" strokeWidth={2.2} />
+          Réglages
+        </Link>
+        <h1 className="pointer-events-none absolute inset-x-0 text-center text-[17px] font-semibold">{open.label}</h1>
+      </header>
+    );
+  const row = (x: (typeof SECTIONS)[number]) => (
+    <Link key={x.id} href={`/settings?s=${x.id}`} className="flex items-center gap-3 pl-3.5 active:bg-ink/[0.05]">
+      <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[8px] text-white" style={{ background: x.tint }}>
+        <x.Icon className="size-[17px]" strokeWidth={2.2} />
+      </span>
+      <span className="flex min-h-[48px] flex-1 items-center gap-2 border-b border-line pr-3 group-last:border-0">
+        <span className="flex-1 text-[16px]">{x.label}</span>
+        <ChevronRight className="size-[18px] text-ink-3" />
+      </span>
+    </Link>
+  );
+  const groups = [sections.filter((x) => ["apparence", "notifications", "mails"].includes(x.id)), sections.filter((x) => ["mot-de-passe", "membres"].includes(x.id)), sections.filter((x) => x.id === "session")];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-6 md:hidden">
+      <h1 className="px-4 pt-12 pb-3 font-display text-[34px] leading-none">Réglages</h1>
+      <Link href="/settings?s=profil" className="mx-3 flex items-center gap-3 rounded-2xl border border-line bg-surface p-3 shadow-soft active:bg-surface-2">
+        <Avatar id={me.id} name={me.name} size="xl" className="size-14 text-[18px]" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[19px] font-semibold">{me.name}</span>
+          <span className="block truncate text-[13.5px] text-ink-3">{me.email} · {me.role === "admin" ? "Administrateur" : "Membre"}</span>
+        </span>
+        <ChevronRight className="size-[18px] text-ink-3" />
+      </Link>
+      {groups
+        .filter((g) => g.length)
+        .map((g, i) => (
+          <div key={i} className="mx-3 mt-6 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft [&>a:last-child>span:last-child]:border-0">
+            {g.map(row)}
+          </div>
+        ))}
+    </div>
   );
 }
 
