@@ -37,11 +37,33 @@ export type Message = {
   call: CallInfo | null;
 };
 
-/** A video call of a conversation. Its room lives in Alfred (the engine stays there). */
-export type CallInfo = { slug: string; title: string };
+/** A call of a conversation. Its room lives in Alfred (the engine stays there). `video` false: started as an audio call. */
+export type CallInfo = { slug: string; title: string; video?: boolean };
 
-/** What a call card shows, read from Alfred. */
-export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" | string; live: number | null };
+/**
+ * What a call card shows, read from Alfred. Lamio adds what it remembers while the call can still
+ * ring (about a minute and a half): `cancelled`, its starter called it off before anyone was there,
+ * and `declined`, who refused it. The call screen asks for them when it opens or after a cut of the
+ * live events: what was said meanwhile is not said again.
+ */
+export type CallStatus = { status: "open" | "ended" | "closed" | "unavailable" | string; live: number | null; cancelled?: boolean; declined?: string[] };
+
+/** What Lamio's call screen needs to enter a room: the video server, a short-lived token, and the room's page in Alfred as a way out. */
+export type CallEntry = { url: string; token: string; quality: "standard" | "eco"; page: string };
+
+/**
+ * A call that is ringing for me: started by someone else, a moment ago, in a conversation that rings
+ * (direct or private). `ringsFor`: how long it still rings, in milliseconds, counted by the server
+ * (the clock of a device may be off: the page counts from the moment it got this).
+ */
+export type RingingCall = { call: CallInfo; conversationId: string; messageId: number; fromId: string; at: string; ringsFor: number };
+
+/**
+ * What starting a call in a conversation answers: the call (a new one, or the one that was already
+ * ringing there for me: then I answer it instead of calling across it), who it rings, and my entry
+ * into its room.
+ */
+export type StartedCall = { call: CallInfo; rings: string[]; entry: CallEntry };
 
 export type Conversation = {
   id: string;
@@ -132,14 +154,57 @@ export type CalendarEvent = {
   location: string;
   description: string;
   recurring: boolean;
+  /** The event is an appointment taken on Alfred's booking page: who took it. */
+  booking?: CalendarBooking;
+};
+
+/** An online appointment (Alfred › Rendez-vous) behind an event of the calendar. */
+export type CalendarBooking = {
+  /** The kind of appointment ("Premier contact", "Séance photo"…). */
+  typeName: string;
+  name: string;
+  email: string;
+  phone: string;
+  /** Alfred's video room for this appointment, when it takes place online. Its host is Alfred's account. */
+  videoUrl: string | null;
 };
 
 export type CalendarData = {
   alfredUrl: string;
   /** Lamio may create and edit events (its token of Alfred allows writing). */
   writable: boolean;
+  /** Calls are plugged in: an event can be given a video room, and its room opens in Lamio's call screen. */
+  video: boolean;
   calendars: CalendarInfo[];
   events: CalendarEvent[];
+};
+
+/** An event that is about to start, as the server announces it (calendar reminders). */
+export type EventReminder = {
+  /** The event and its occurrence, as in CalendarEvent. */
+  key: string;
+  id: string;
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  /** Its place as a notification prints it: one short line, without the link of its video room. */
+  location: string;
+  /** Whole minutes left before it starts when this was sent (0: it starts now, or it lasts the whole day). */
+  minutes: number;
+  /** The slug of its video room in Alfred, when it has one: "Rejoindre" opens Lamio's call screen. */
+  room: string | null;
+};
+
+/** My choices for the calendar's reminders (kept on the server: they follow me from the Mac to the iPhone). */
+export type ReminderPrefs = {
+  /** Minutes before an event starts (0: when it starts); null: no reminders at all. */
+  lead: number | null;
+  /** Events that last the whole day are announced in the morning of their first day. */
+  allDay: boolean;
+  /** Calendars left out of the reminders. */
+  muted: string[];
 };
 
 /** What the Calendrier tab sends to create or edit an event. Dates for all-day events, end excluded. */
@@ -160,6 +225,10 @@ export type ServerEvent =
   | { type: "message-updated"; message: Message }
   | { type: "message-deleted"; conversationId: string; id: number; parentId: number | null }
   | { type: "refresh" }
+  /** Something happened to a call that rings: someone declined it, I answered it on another device, or the caller hung up before anyone answered. */
+  | { type: "call"; slug: string; action: "declined" | "answered" | "cancelled"; userId: string }
+  /** An event of the calendar is about to start. */
+  | { type: "reminder"; reminder: EventReminder }
   /** My mailbox changed (new mails, flags, folders) or its connection status did. */
   | { type: "mail"; status: MailStatus; folders: string[]; live?: boolean; added?: MailSummary[]; alert?: MailSummary[]; sent?: { id: string; error?: string }; reminder?: MailReminder };
 

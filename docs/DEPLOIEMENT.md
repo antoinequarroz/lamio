@@ -218,6 +218,22 @@ cd deploy && docker compose up -d --build
 
 Les données sont dans le volume Docker `app-data`, elles ne bougent pas.
 
+## Calendrier et appels
+
+Le calendrier et les appels viennent d'Alfred : Alfred garde les événements, les rendez-vous et le moteur de visio ; Lamio les affiche dans ses propres écrans et ne garde aucun événement. Il n'y a pas de nouveau réglage : `ALFRED_URL` et `ALFRED_API_TOKEN` suffisent (voir `.env.example`).
+
+- **Calendrier** : avec un jeton `alf_…` on voit l'agenda, avec un jeton `alfw_…` on crée et modifie les événements depuis Lamio. Qui voit l'onglet : les admins, et les membres cochés dans Modules › Alfred › Accès.
+- **Appels** : il faut un jeton `alfw_…` et la visio activée dans Alfred. Les conversations ont alors leurs boutons d'appel. L'écran d'appel est celui de Lamio : le navigateur parle directement au serveur de visio d'Alfred (LiveKit), dont l'adresse publique doit donc être joignable depuis les appareils. `ALFRED_EMBED_ORIGINS` n'est plus nécessaire côté Alfred.
+- **Rappels** avant un événement : rien à régler. Chacun choisit son délai avec la cloche de l'onglet Calendrier.
+- **Sur l'iPhone**, un appel qui sonne et un rappel arrivent en notification avec les réglages APNs des mails (plus haut). Sans eux, ils ne s'affichent que dans l'app ouverte.
+
+Deux réglages d'Alfred comptent pour les appels :
+
+- **Le nombre de places.** Dans Alfred, Visio › « Participants au plus par visio » (2 à 8, 4 par défaut). Alfred garde une place pour l'hôte de la salle, et un appel de Lamio n'a pas d'hôte : un appel tient donc une personne de moins que ce réglage, soit 3 personnes par défaut et 7 au plus. Quand un appel est plein, Lamio le dit à la personne qui veut entrer.
+- **La limite d'entrées.** Alfred compte les entrées dans ses salles par adresse (20 en 10 minutes), et toutes les entrées de Lamio viennent du serveur de Lamio. Une équipe qui enchaîne beaucoup d'appels peut la toucher : Lamio affiche alors « Trop d'entrées dans des appels en peu de temps ».
+
+Les apps Mac et iPhone ouvrent le site : l'écran d'appel, le calendrier et les rappels arrivent donc avec une mise à jour du serveur. La version 0.5.0 des apps apporte ce qui ne peut pas venir du site (l'accès à la caméra et au micro, le son qui continue à l'arrière-plan, ouvrir la bonne page depuis une notification, une fenêtre masquée qui sonne quand même) : il faut la reconstruire et la réinstaller une fois, voir `desktop/README.md`.
+
 ## Mails (onglet Mails, en cours)
 
 Lamio peut se brancher sur la boîte mail de chacun (Infomaniak par défaut, ou tout serveur IMAP/SMTP), dans Réglages › Mails. Le mot de passe de la boîte est chiffré dans la base avec une clé qui reste dans le `.env`.

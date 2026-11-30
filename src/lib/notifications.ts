@@ -58,9 +58,13 @@ export function setAppBadge(count: number) {
   else nav.clearAppBadge?.().catch(() => {});
 }
 
-/** Shows a device notification if they are on. `onOpen` runs when it is clicked. */
-export function deviceNotify(title: string, body: string, tag: string, onOpen: () => void) {
-  if (read() !== "on") return;
+/**
+ * Shows a device notification if they are on. `onOpen` runs when it is clicked.
+ * Returns what takes it away again (a call that no longer rings must not be answered from its
+ * notification an hour later), or null when nothing was shown.
+ */
+export function deviceNotify(title: string, body: string, tag: string, onOpen: () => void): { close: () => void } | null {
+  if (read() !== "on") return null;
   try {
     const n = new Notification(title, { body, tag, icon: "/icon.svg" });
     n.onclick = () => {
@@ -68,7 +72,16 @@ export function deviceNotify(title: string, body: string, tag: string, onOpen: (
       onOpen();
       n.close();
     };
+    return {
+      close: () => {
+        // The Mac app's notifications are not the browser's: they have nothing to close.
+        try {
+          n.close();
+        } catch {}
+      },
+    };
   } catch {
     // Some mobile browsers only allow notifications from a service worker: nothing to do here.
+    return null;
   }
 }
