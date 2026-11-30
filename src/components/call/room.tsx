@@ -579,38 +579,51 @@ export default function CallRoom({ call, onLeave, onMounted }: { call: OpenCall;
   // "Refuser" on the other side. And the person who called hung up at the very second I answered:
   // nobody is coming, the screen closes. The live events say it at once; what was said before this
   // screen was there, or during a cut of the events, is not said again: the server remembers it for
-  // as long as the call can ring, and is asked when the screen opens and after a cut.
+  // as long as the call can ring, and is asked when the screen opens and after a cut. Then only:
+  // the names are read through a ref, because the store makes `userById` anew at each of its
+  // changes (a message received anywhere is one), and the server would be asked at each of them.
   const alone = useRef(true);
   const starter = useRef(otherId);
   starter.current = otherId;
+  const names = useRef(userById);
+  names.current = userById;
   useEffect(() => {
-    const first = (id: string | undefined) => userById(id)?.name.split(" ")[0];
+    // The screen is gone, or it has said that the caller hung up: nothing more is said or closed
+    // from here. The server's answer may come back seconds later (it waits for Alfred): by then
+    // the caller's hang-up has been heard live, and the call that is open may be another one.
+    let over = false;
+    const first = (id: string | undefined) => names.current(id)?.name.split(" ")[0];
     const refused = (ids: string[]) =>
       setDeclinedBy((known) => {
         const more = ids.filter((id) => id !== me.id && !known.includes(id));
         return more.length ? [...known, ...more] : known;
       });
+    const hungUp = (who: string) => {
+      over = true;
+      toast(`${who} a raccroché.`);
+      leave.current();
+    };
     const ask = () =>
       api<CallStatus>(`/api/calls/${encodeURIComponent(call.slug)}`).then((s) => {
+        if (over) return;
         refused(s.declined ?? []);
         // `cancelled`, not "ended": a call is also said to be ended while the first person who answered is still on the way in.
-        if (!s.cancelled || !alone.current || calledOff.current) return;
-        toast(`${first(starter.current) ?? "La personne qui appelait"} a raccroché.`);
-        leave.current();
+        if (s.cancelled && alone.current && !calledOff.current) hungUp(first(starter.current) ?? "La personne qui appelait");
       }, () => undefined);
     const stop = listen((event) => {
+      if (over) return;
       if (event.type === "resync") return void (call.conversationId && ask());
       if (event.type !== "call" || event.slug !== call.slug || event.userId === me.id) return;
       if (event.action === "declined") refused([event.userId]);
-      else if (event.action === "cancelled" && alone.current) {
-        toast(`${first(event.userId) ?? "L'autre personne"} a raccroché.`);
-        leave.current();
-      }
+      else if (event.action === "cancelled" && alone.current) hungUp(first(event.userId) ?? "L'autre personne");
     });
     // The room of an event of the calendar is no call of a conversation: nothing rings, nothing to ask.
     if (call.conversationId) void ask();
-    return stop;
-  }, [listen, call.slug, call.conversationId, me.id, userById]);
+    return () => {
+      over = true;
+      stop();
+    };
+  }, [listen, call.slug, call.conversationId, me.id]);
   // Called one person, who declined: nothing left to wait for.
   useEffect(() => {
     if (!everyoneDeclined || answered) return;
