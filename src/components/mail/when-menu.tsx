@@ -78,7 +78,7 @@ export function WhenMenu({ kind, title, onPick, align = "right", up, children }:
     <div ref={box} className="relative">
       {children(() => setOpen((o) => !o), open)}
       {open && (
-        <div role="menu" aria-label={title} className={cn("absolute z-40 w-[250px] rounded-xl border border-line-strong bg-surface p-1 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.35)]", align === "right" ? "right-0" : "left-0", up ? "bottom-11" : "top-9")}>
+        <div role="menu" aria-label={title} className={cn("absolute z-40 w-[250px] pop-in rounded-[14px] border border-line-strong bg-surface p-1 shadow-pop", align === "right" ? "right-0" : "left-0", up ? "bottom-11" : "top-9")}>
           <p className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-ink-3">{title}</p>
           {presets(kind).map((p) => (
             <button key={p.label} role="menuitem" onClick={() => pick(p.date)} className="press flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] hover:bg-ink/[0.04]">

@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileIcon, MessageSquare, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { Download, MessageSquare, Pencil, SmilePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { splitMentions } from "@/lib/mentions";
@@ -8,6 +8,7 @@ import { useApp } from "@/lib/store";
 import type { Message } from "@/lib/types";
 import { api, clock, cn, fileSize } from "@/lib/utils";
 import { CallCard } from "./call";
+import { FileBadge } from "./file-badge";
 import { Avatar, Button } from "./ui";
 
 const INLINE = /^image\/(png|jpeg|gif|webp|avif)$/;
@@ -58,24 +59,25 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
   };
 
   const toolbarOpen = picking || tapped;
-  const action = "press flex size-7 items-center justify-center rounded-md text-ink-3 hover:bg-ink/[0.06] hover:text-ink";
+  const action = "press flex size-7 items-center justify-center rounded-[7px] text-ink-3 hover:bg-ink/[0.06] hover:text-ink";
 
   return (
     <div
       data-message={m.id}
       onClick={() => window.matchMedia("(hover: none)").matches && setTapped((t) => !t)}
       onMouseLeave={() => setPicking(false)}
-      className={cn("group relative -mx-2 flex shrink-0 gap-3 rounded-lg px-2 py-0.5 hover:bg-ink/[0.03]", !grouped && "mt-2.5", toolbarOpen && "bg-ink/[0.03]")}
+      className={cn("group relative -mx-2.5 flex shrink-0 gap-3 rounded-[10px] px-2.5 py-0.5 transition-colors duration-100 hover:bg-ink/[0.025]", !grouped && "mt-3 pt-1", toolbarOpen && "bg-ink/[0.025]")}
     >
       {grouped ? (
-        <span className="tabular w-8 shrink-0 pt-[3px] text-right text-[10.5px] text-ink-3 opacity-0 group-hover:opacity-100">{clock(m.createdAt)}</span>
+        <span className="tabular w-9 shrink-0 pt-[4px] text-right text-[10.5px] text-ink-3 opacity-0 group-hover:opacity-100">{clock(m.createdAt)}</span>
       ) : (
-        <Avatar id={m.userId} name={author?.name ?? "?"} className="mt-0.5" />
+        <Avatar id={m.userId} name={author?.name ?? "?"} size="lg" className="mt-0.5" />
       )}
       <div className="min-w-0 flex-1">
         {!grouped && (
           <div className="flex items-baseline gap-2">
-            <span className="text-[13.5px] font-semibold">{author?.name ?? "Ancien membre"}</span>
+            <span className="text-[13.5px] font-semibold tracking-[-0.005em]">{author?.name ?? "Ancien membre"}</span>
+            {author?.bot && <span className="rounded-[5px] bg-accent-soft px-1.5 py-px text-[9.5px] font-semibold tracking-[0.06em] text-accent uppercase">Appli</span>}
             <span className="tabular text-[11.5px] text-ink-3">{clock(m.createdAt)}</span>
           </div>
         )}
@@ -103,18 +105,18 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
               INLINE.test(f.mime) ? (
                 <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" title={f.name}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/api/files/${f.id}`} alt={f.name} loading="lazy" className="max-h-[280px] max-w-full rounded-xl border border-line" />
+                  <img src={`/api/files/${f.id}`} alt={f.name} loading="lazy" className="max-h-[300px] max-w-full rounded-[14px] border border-line shadow-soft transition-[filter] duration-150 hover:brightness-[0.97]" />
                 </a>
               ) : (
-                <a key={f.id} href={`/api/files/${f.id}`} className="press flex max-w-full items-center gap-2.5 rounded-xl border border-line-strong bg-surface py-2 pr-3 pl-2.5 shadow-card hover:bg-surface-2">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                    <FileIcon className="size-4" />
-                  </span>
-                  <span className="min-w-0">
+                <a key={f.id} href={`/api/files/${f.id}`} data-tip="Télécharger" className="press group/file flex w-[300px] max-w-full items-center gap-3 rounded-[14px] border border-line-strong bg-surface py-2 pr-3 pl-2 shadow-soft hover:border-ink/20">
+                  <FileBadge name={f.name} mime={f.mime} />
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium leading-tight">{f.name}</span>
-                    <span className="block text-[11.5px] leading-tight text-ink-3">{fileSize(f.size)}</span>
+                    <span className="mt-0.5 block text-[11.5px] leading-tight text-ink-3">{fileSize(f.size)}</span>
                   </span>
-                  <Download className="ml-1 size-4 shrink-0 text-ink-3" />
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-3 transition-colors group-hover/file:bg-ink/[0.06] group-hover/file:text-ink">
+                    <Download className="size-4" />
+                  </span>
                 </a>
               ),
             )}
@@ -122,7 +124,7 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
         )}
 
         {m.reactions.length > 0 && (
-          <div className="mt-1 mb-0.5 flex flex-wrap gap-1">
+          <div className="mt-1.5 mb-0.5 flex flex-wrap gap-1">
             {m.reactions.map((r) => {
               const reacted = r.userIds.includes(me.id);
               return (
@@ -131,9 +133,9 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
                   onClick={(e) => (e.stopPropagation(), react(r.emoji))}
                   aria-pressed={reacted}
                   title={r.userIds.map((id) => (id === me.id ? "Toi" : (userById(id)?.name ?? "Ancien membre"))).join(", ")}
-                  className={cn("press flex h-6 items-center gap-1 rounded-full border px-2 text-[12px]", reacted ? "border-accent/50 bg-accent-soft text-accent" : "border-line-strong bg-surface text-ink-2 hover:bg-surface-2")}
+                  className={cn("press flex h-[26px] items-center gap-1.5 rounded-full border pr-2 pl-1.5 text-[12px]", reacted ? "border-accent/45 bg-accent-soft text-accent" : "border-line bg-surface text-ink-2 hover:border-line-strong hover:bg-surface-2")}
                 >
-                  <span className="text-[13px] leading-none">{r.emoji}</span>
+                  <span className="text-[14px] leading-none">{r.emoji}</span>
                   <span className="tabular font-medium">{r.userIds.length}</span>
                 </button>
               );
@@ -142,10 +144,11 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
         )}
 
         {!inThread && m.replyCount > 0 && (
-          <button onClick={(e) => (e.stopPropagation(), onOpenThread?.(m))} className="press -ml-1.5 mt-0.5 mb-0.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-accent hover:bg-accent-soft">
+          <button onClick={(e) => (e.stopPropagation(), onOpenThread?.(m))} className="press group/thread -ml-1.5 mt-1 mb-0.5 flex h-7 items-center gap-1.5 rounded-lg border border-transparent px-1.5 text-[12.5px] font-medium text-accent hover:border-line hover:bg-surface hover:shadow-soft">
             <MessageSquare className="size-3.5" />
             {m.replyCount} {m.replyCount > 1 ? "réponses" : "réponse"}
             {m.lastReplyAt && <span className="font-normal text-ink-3">dernière à {clock(m.lastReplyAt)}</span>}
+            <span className="font-normal text-ink-3 opacity-0 transition-opacity group-hover/thread:opacity-100">· Voir le fil</span>
           </button>
         )}
       </div>
@@ -153,17 +156,24 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
       {!editing && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={cn("absolute -top-3.5 right-2 flex items-center gap-px rounded-lg border border-line-strong bg-surface p-0.5 shadow-card transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100", toolbarOpen ? "opacity-100" : "opacity-0")}
+          className={cn("absolute -top-4 right-2.5 z-[1] flex items-center gap-px rounded-[10px] border border-line-strong bg-surface p-[3px] shadow-pop transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100", toolbarOpen ? "opacity-100" : "opacity-0")}
         >
           {picking ? (
             QUICK_REACTIONS.map((emoji) => (
-              <button key={emoji} onClick={() => react(emoji)} aria-label={`Réagir avec ${emoji}`} className="press flex size-7 items-center justify-center rounded-md text-[15px] hover:bg-ink/[0.06]">
+              <button key={emoji} onClick={() => react(emoji)} aria-label={`Réagir avec ${emoji}`} className="press flex size-7 items-center justify-center rounded-[7px] text-[15px] transition-transform hover:scale-110 hover:bg-ink/[0.06]">
                 {emoji}
               </button>
             ))
           ) : (
             <>
-              <button onClick={() => setPicking(true)} aria-label="Réagir" title="Réagir" className={action}>
+              {/* The three reactions used most, one click away; the others behind the smiley. */}
+              {QUICK_REACTIONS.slice(0, 3).map((emoji) => (
+                <button key={emoji} onClick={() => react(emoji)} aria-label={`Réagir avec ${emoji}`} className="press flex size-7 items-center justify-center rounded-[7px] text-[14px] transition-transform hover:scale-110 hover:bg-ink/[0.06] max-md:hidden">
+                  {emoji}
+                </button>
+              ))}
+              <span className="mx-0.5 h-4 w-px bg-line max-md:hidden" aria-hidden />
+              <button onClick={() => setPicking(true)} aria-label="Réagir" title="Autres réactions" className={action}>
                 <SmilePlus className="size-4" />
               </button>
               {!inThread && (
@@ -222,7 +232,7 @@ function EditForm({ message, onDone, onChange }: { message: Message; onDone: () 
   };
 
   return (
-    <div className="my-1 rounded-xl border border-accent/60 bg-surface shadow-[0_0_0_3px_var(--accent-soft)]" onClick={(e) => e.stopPropagation()}>
+    <div className="my-1 rounded-[14px] border border-accent/60 bg-surface shadow-[0_0_0_3px_var(--accent-soft)]" onClick={(e) => e.stopPropagation()}>
       <textarea
         ref={area}
         rows={1}

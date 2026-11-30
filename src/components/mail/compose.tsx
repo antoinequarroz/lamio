@@ -275,7 +275,7 @@ export function Compose({ init, identities, onClose, onSent, onScheduled }: { in
       role="dialog"
       aria-label={title}
       className={cn(
-        "fixed z-[60] flex flex-col overflow-hidden border border-line-strong bg-surface shadow-2xl",
+        "fixed z-[60] flex flex-col overflow-hidden border border-line-strong bg-surface shadow-dialog",
         // On a phone: full screen, clear of the notch and the home bar.
         "inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
         min

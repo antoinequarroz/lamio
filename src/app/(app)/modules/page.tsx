@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ModulePicto } from "@/components/module-icon";
-import { Avatar, Card, Modal, PageHeader } from "@/components/ui";
+import { Avatar, Card, Modal, PageHeader, Switch } from "@/components/ui";
 import { useApp } from "@/lib/store";
 import type { ModuleInfo } from "@/lib/types";
 import { api, APP_NAME, cn, moduleLink } from "@/lib/utils";
@@ -33,33 +33,44 @@ export default function ModulesPage() {
     <>
       <PageHeader title="Modules" subtitle={`${APP_NAME} est la base. Les autres outils de la suite viennent s'y brancher un par un.`} />
       <div className="scroll-thin flex-1 overflow-y-auto p-7 max-md:p-4">
-        <div className="mx-auto grid max-w-[860px] gap-3 sm:grid-cols-2">
+        <div className="mx-auto grid max-w-[900px] gap-4 sm:grid-cols-2">
           {modules.map((m, i) => {
             const status = STATUS[m.status];
             const link = moduleLink(m);
             const inner = (
-              <Card className={cn("rise flex h-full flex-col gap-3", m.href && "press hover:bg-surface-2")} style={{ animationDelay: `${i * 40}ms` }}>
-                <div className="flex items-center gap-3">
-                  <ModulePicto icon={m.icon} className={cn("size-10", m.status === "soon" && "opacity-45 grayscale")} />
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-[15px] font-medium leading-tight">{m.name}</h2>
-                    <p className="text-[12.5px] leading-tight text-ink-3">{m.role}</p>
+              <Card
+                className={cn(
+                  "rise flex h-full flex-col gap-3 transition-[transform,box-shadow,border-color] duration-200",
+                  m.status === "soon" ? "border-dashed bg-surface/50 shadow-none" : "hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop",
+                )}
+                style={{ animationDelay: `${i * 40}ms` }}
+              >
+                <div className="flex items-start gap-3">
+                  <span className={cn("flex size-12 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface-2 shadow-soft", m.status === "soon" && "opacity-50 grayscale")}>
+                    <ModulePicto icon={m.icon} className="size-8" />
+                  </span>
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <h2 className="font-display text-[22px] leading-none tracking-[-0.01em]">{m.name}</h2>
+                    <p className="mt-1 text-[12.5px] leading-tight text-ink-3">{m.role}</p>
                   </div>
-                  <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", status.className)}>{status.label}</span>
+                  <span className={cn("flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium", status.className)}>
+                    {m.status !== "soon" && <span className="size-1.5 rounded-full bg-current" />}
+                    {status.label}
+                  </span>
                 </div>
-                <p className="text-[13px] text-ink-2">{m.description}</p>
+                <p className="text-[13px] leading-relaxed text-ink-2">{m.description}</p>
                 {m.url && (
-                  <div className="mt-auto flex items-center gap-3 text-[12.5px] font-medium">
+                  <div className="mt-auto flex items-center gap-3 border-t border-line pt-3 text-[12.5px] font-medium">
                     {link ? (
-                      <a href={link} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-accent hover:underline">
+                      <a href={link} target="_blank" rel="noreferrer" className="group/open flex items-center gap-1 text-accent">
                         Ouvrir {m.name}
-                        <ArrowUpRight className="size-3.5" />
+                        <ArrowUpRight className="size-3.5 transition-transform group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" />
                       </a>
                     ) : (
                       <span className="font-normal text-ink-3">Réservé : demande l&apos;accès à un administrateur.</span>
                     )}
                     {(m.sso || m.embedded) && me.role === "admin" && (
-                      <button onClick={() => setAccessFor(m.id)} className="press ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ink-2 hover:bg-ink/5 hover:text-ink">
+                      <button onClick={() => setAccessFor(m.id)} className="press ml-auto flex h-7 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 text-ink-2 shadow-soft hover:text-ink">
                         <KeyRound className="size-3.5" />
                         Accès
                       </button>
@@ -78,7 +89,7 @@ export default function ModulesPage() {
           })}
         </div>
         {me.role === "admin" && (
-          <p className="mx-auto mt-5 max-w-[860px] text-[12.5px] text-ink-3">
+          <p className="mx-auto mt-6 max-w-[900px] rounded-xl border border-line bg-surface-2/50 px-4 py-3 text-[12.5px] leading-relaxed text-ink-3">
             Pour brancher un outil, indique son adresse dans le fichier .env (CAIRN_URL, METRICOVE_URL, ALFRED_URL, NINO_URL, TICKUP_URL). Avec un secret partagé en plus (CAIRN_SSO_SECRET), on y entre avec son compte {APP_NAME}, sans autre mot de passe.
           </p>
         )}
@@ -106,21 +117,18 @@ function AccessDialog({ module, onClose }: { module: ModuleInfo; onClose: () => 
   };
 
   return (
-    <Modal title={`Accès à ${module.name}`} onClose={onClose}>
-      <p className="mb-3 text-[13px] text-ink-3">
-        {module.sso ? `Les personnes cochées ouvrent ${module.name} avec leur compte ${APP_NAME}.` : `Les personnes cochées voient l'onglet Calendrier, qui affiche l'agenda de ${module.name}.`} Les administrateurs y ont toujours accès.
-      </p>
+    <Modal title={`Accès à ${module.name}`} description={`${module.sso ? `Les personnes choisies ouvrent ${module.name} avec leur compte ${APP_NAME}.` : `Les personnes choisies voient l'onglet Calendrier, qui affiche l'agenda de ${module.name}.`} Les administrateurs y ont toujours accès.`} onClose={onClose}>
       <ul className="scroll-thin -mx-2 flex max-h-[46vh] flex-col overflow-y-auto">
         {users.map((u) => {
           const admin = u.role === "admin";
           return (
             <li key={u.id}>
-              <label className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5", !admin && "cursor-pointer hover:bg-ink/[0.04]")}>
+              <div className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5", !admin && "hover:bg-ink/[0.03]")}>
                 <Avatar id={u.id} name={u.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate text-[13.5px]">{u.name}</span>
                 {admin && <span className="text-[12px] text-ink-3">Administrateur</span>}
-                <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={admin || (ticked[u.id] ?? allowed.has(u.id))} disabled={admin} onChange={(e) => toggle(u.id, e.target.checked)} aria-label={`Ouvrir ${module.name} à ${u.name}`} />
-              </label>
+                <Switch checked={admin || (ticked[u.id] ?? allowed.has(u.id))} disabled={admin} onChange={(on) => void toggle(u.id, on)} label={`Ouvrir ${module.name} à ${u.name}`} />
+              </div>
             </li>
           );
         })}
