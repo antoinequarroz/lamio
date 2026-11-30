@@ -10,7 +10,7 @@ import type { CallStatus, RingingCall } from "@/lib/types";
 import { api, cn, ofName } from "@/lib/utils";
 import { Face } from "./face";
 import { startTone, unlockSound } from "./ring";
-import { GRACE_MS, othersTalk, RING_MS, ringLook, someoneIn, worthJoining } from "./rules";
+import { GRACE_MS, RING_MS, ringEnd, ringLook, someoneIn, worthJoining } from "./rules";
 
 /** How often a call that rings here looks at its room. */
 const STATUS_MS = 4_000;
@@ -23,13 +23,13 @@ const look = (slug: string) => api<CallStatus>(`/api/calls/${encodeURIComponent(
  * the corner on a computer). A call started in a public channel only shows an invitation.
  *
  * The server decides what rings (ringingCalls in server/db.ts): this asks it when a call's message
- * arrives, and each time the app comes back to the front, because the iPhone's notification of a
- * call opens the app after the live event was sent.
+ * arrives, each time the app comes back to the front, because the iPhone's notification of a call
+ * opens the app after the live event was sent, and after a cut of the live events.
  */
 export function CallRinger() {
   const { me, calls, call: open, listen, joinCall, startCall, endCall, userById, conversations, titleOf } = useApp();
   const [ringing, setRinging] = useState<RingingCall[]>([]);
-  /** Calls I answered, declined or let ring out on this device: never shown again. */
+  /** Calls that are settled for this device (answered, declined, rung out, no longer ringing for me on the server): never shown again. */
   const done = useRef(new Set<string>());
   /**
    * When each call stops ringing, on this device's clock: counted from what the server says is left
@@ -55,6 +55,52 @@ export function CallRinger() {
     setRinging((list) => (list.some((r) => r.call.slug === slug) ? list.filter((r) => r.call.slug !== slug) : list));
   }, []);
 
+  /**
+   * It stopped ringing before I answered: it stays as a missed call, one touch away from calling
+   * back. `on`: others are talking in it (a channel where someone else answered): not missed, on,
+   * and one touch away from joining it.
+   */
+  const missed = useCallback(
+    (r: RingingCall, on = false) => {
+      drop(r.call.slug);
+      const { userById, conversations, titleOf } = latest.current;
+      const conversation = conversations.find((c) => c.id === r.conversationId);
+      const where = conversation ? titleOf(conversation) : "";
+      const join = () => void joinCall(r.call, { conversationId: r.conversationId });
+      // The person who called may still be waiting in the call: calling back joins it instead of
+      // ringing them in another one. (A call that rings for me is answered by the server itself.)
+      const back = async () => ((await look(r.call.slug).then(someoneIn, () => false)) ? join() : void startCall(r.conversationId, r.call.video !== false));
+      const title = on ? "Appel en cours" : `Appel manqué ${ofName(userById(r.fromId)?.name ?? "quelqu'un")}`;
+      toast(title, { id: `missed:${r.call.slug}`, description: on ? where : undefined, duration: 12_000, action: on ? { label: "Rejoindre", onClick: join } : { label: "Rappeler", onClick: () => void back() } });
+      // Lamio behind other windows: the notification that said "t'appelle" now says what happened.
+      if (document.hidden) deviceNotify(title, on ? [where, "Ouvre Lamio pour rejoindre."].filter(Boolean).join(" · ") : "Ouvre Lamio pour rappeler.", `call${r.call.slug}`, bringToFront);
+    },
+    [drop, joinCall, startCall],
+  );
+
+  /**
+   * A call stops ringing here without an answer from this device: it rang its time, or the server no
+   * longer lists it as ringing for me. Off the screen at once. What was said about it may never have
+   * got here (a cut of the live events, a page that slept): its state says what it became.
+   */
+  const settle = useCallback(
+    (r: RingingCall) => {
+      const slug = r.call.slug;
+      // What this device still counted for it: read before the ring is dropped.
+      const left = (ends.current.get(slug) ?? 0) - Date.now();
+      drop(slug);
+      const say = (s: CallStatus | null) => {
+        // Entered meanwhile by another way (its card in the conversation): nothing to say about the call I am in.
+        if (latest.current.open?.slug === slug) return;
+        const direct = latest.current.conversations.find((c) => c.id === r.conversationId)?.kind === "dm";
+        const what = ringEnd(s, left, me.id, direct);
+        if (what !== "quiet") missed(r, what === "on");
+      };
+      look(slug).then(say, () => say(null));
+    },
+    [drop, missed, me.id],
+  );
+
   /** Asks the server what rings for me. Null when it could not be asked. */
   const check = useCallback(async () => {
     try {
@@ -62,12 +108,19 @@ export function CallRinger() {
       const fresh = list.filter((r) => !done.current.has(r.call.slug) && latest.current.open?.slug !== r.call.slug);
       // This answer and the call's message both got here a little after the truth: the earlier end is the nearer one.
       for (const r of fresh) ends.current.set(r.call.slug, Math.min(ends.current.get(r.call.slug) ?? Infinity, Date.now() + r.ringsFor));
-      setRinging(fresh);
+      // What rang here and is no longer listed. Not the call I am answering: the server stops
+      // ringing me while it takes my entry, and its card must come back if I do not get in.
+      const gone = latest.current.ringing.filter((r) => !list.some((x) => x.call.slug === r.call.slug) && !done.current.has(r.call.slug) && !answering.current.has(r.call.slug));
+      // The answer adds and refreshes, it takes nothing away by itself: a ring leaves the list by
+      // `drop` alone (its notification goes with it), and what is no longer listed is not forgotten
+      // without a word.
+      setRinging((now) => [...fresh, ...now.filter((r) => !fresh.some((x) => x.call.slug === r.call.slug))]);
+      for (const r of gone) settle(r);
       return fresh;
     } catch {
       return null;
     }
-  }, []);
+  }, [settle]);
 
   // Every touch of the page lets the ringtone play later. A finger that lands (pointerdown) is no
   // touch yet for a browser, the finger that lifts is; and the app's own handlers stop some of these
@@ -126,28 +179,6 @@ export function CallRinger() {
       api(`/api/calls/${encodeURIComponent(r.call.slug)}/decline`, { method: "POST" }).catch(() => {});
     },
     [drop],
-  );
-  /**
-   * It stopped ringing before I answered: it stays as a missed call, one touch away from calling
-   * back. `on`: others are talking in it (a channel where someone else answered): not missed, on,
-   * and one touch away from joining it.
-   */
-  const missed = useCallback(
-    (r: RingingCall, on = false) => {
-      drop(r.call.slug);
-      const { userById, conversations, titleOf } = latest.current;
-      const conversation = conversations.find((c) => c.id === r.conversationId);
-      const where = conversation ? titleOf(conversation) : "";
-      const join = () => void joinCall(r.call, { conversationId: r.conversationId });
-      // The person who called may still be waiting in the call: calling back joins it instead of
-      // ringing them in another one. (A call that rings for me is answered by the server itself.)
-      const back = async () => ((await look(r.call.slug).then(someoneIn, () => false)) ? join() : void startCall(r.conversationId, r.call.video !== false));
-      const title = on ? "Appel en cours" : `Appel manqué ${ofName(userById(r.fromId)?.name ?? "quelqu'un")}`;
-      toast(title, { id: `missed:${r.call.slug}`, description: on ? where : undefined, duration: 12_000, action: on ? { label: "Rejoindre", onClick: join } : { label: "Rappeler", onClick: () => void back() } });
-      // Lamio behind other windows: the notification that said "t'appelle" now says what happened.
-      if (document.hidden) deviceNotify(title, on ? [where, "Ouvre Lamio pour rejoindre."].filter(Boolean).join(" · ") : "Ouvre Lamio pour rappeler.", `call${r.call.slug}`, bringToFront);
-    },
-    [drop, joinCall, startCall],
   );
 
   useEffect(
@@ -224,11 +255,7 @@ export function CallRinger() {
     const waiting = () => ringing.filter((r) => !done.current.has(r.call.slug) && !answering.current.has(r.call.slug));
     // Rung to its end. Others may have answered it meanwhile (a channel): the call's state says which.
     const end = () => {
-      for (const r of waiting()) {
-        if (left(r) > 0) continue;
-        drop(r.call.slug);
-        look(r.call.slug).then((s) => missed(r, othersTalk(s)), () => missed(r));
-      }
+      for (const r of waiting()) if (left(r) <= 0) settle(r);
     };
     const watch = () => {
       end();
@@ -250,7 +277,7 @@ export function CallRinger() {
       clearInterval(timer);
       clearTimeout(last);
     };
-  }, [ringing, drop, missed]);
+  }, [ringing, settle, missed]);
 
   const shown = ringing.filter((r) => !pending.includes(r.call.slug) && r.call.slug !== open?.slug);
   /** In a call already, or on my way into one: a call that rings is a small card, and makes no sound. */

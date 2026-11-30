@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CallStatus } from "@/lib/types";
 import { RING_MS as SERVER_RING_MS } from "@/server/db";
-import { EMPTY_MS, GRACE_MS, RING_MS, cardView, othersTalk, ringLook, ringsIn, someoneIn, worthJoining } from "./rules";
+import { EMPTY_MS, GRACE_MS, LAG_MS, RING_MS, cardView, othersTalk, ringEnd, ringLook, ringsIn, someoneIn, worthJoining } from "./rules";
 
 /** L'état d'un appel tel que le serveur le donne : ouvert, une personne dedans, sauf ce qui est dit. */
 const state = (over: Partial<CallStatus> = {}): CallStatus => ({ status: "open", live: 1, cancelled: false, declined: [], ...over });
@@ -68,6 +68,59 @@ describe("rappeler, ou rejoindre l'appel qui est là", () => {
     expect(othersTalk(state({ live: 0 }))).toBe(false);
     expect(othersTalk(state({ live: 3, cancelled: true }))).toBe(false);
     expect(othersTalk(null)).toBe(false);
+  });
+});
+
+describe("un appel qui a cessé de sonner ici sans que j'y réponde ici : que dire ?", () => {
+  const ME = "moi";
+  /** Le serveur ne le donne plus comme sonnant pour moi, alors que cet appareil lui comptait encore 30 s. */
+  const early = 30_000;
+
+  it("annulé par celui qui appelle : manqué, qu'il lui reste du temps ou non, à deux ou dans un canal", () => {
+    const off = state({ status: "ended", live: 0, cancelled: true });
+    expect(ringEnd(off, early, ME, true)).toBe("missed");
+    expect(ringEnd(off, early, ME, false)).toBe("missed");
+    expect(ringEnd(off, 0, ME, true)).toBe("missed");
+  });
+
+  it("refusé sur un autre de mes appareils : rien à dire, même annulé ensuite, même au bout de son temps", () => {
+    expect(ringEnd(state({ declined: [ME] }), early, ME, true)).toBe("quiet");
+    expect(ringEnd(state({ status: "ended", live: 0, cancelled: true, declined: ["lea", ME] }), early, ME, true)).toBe("quiet");
+    expect(ringEnd(state({ declined: [ME] }), 0, ME, false)).toBe("quiet");
+    // Refusé par quelqu'un d'autre : cela ne dit rien de moi.
+    expect(ringEnd(state({ declined: ["lea"] }), 0, ME, false)).toBe("missed");
+  });
+
+  it("le serveur ne me sonne plus alors qu'il restait du temps : pris sur un autre appareil, rien à dire", () => {
+    expect(ringEnd(state({ live: 2 }), early, ME, true)).toBe("quiet");
+    expect(ringEnd(state({ live: 3 }), early, ME, false)).toBe("quiet");
+    expect(ringEnd(state({ live: 0 }), LAG_MS + 1, ME, true)).toBe("quiet");
+    // À deux, un appel fermé sans avoir été annulé, c'est moi qui y ai répondu ailleurs puis raccroché.
+    expect(ringEnd(state({ status: "ended", live: 0 }), early, ME, true)).toBe("quiet");
+  });
+
+  it("dans un canal, salle fermée alors qu'il restait du temps : d'autres ont répondu puis sont partis, manqué", () => {
+    for (const status of ["ended", "closed", "unavailable"]) expect(ringEnd(state({ status, live: 0 }), early, ME, false)).toBe("missed");
+    expect(ringEnd(state({ status: "upcoming", live: 0 }), early, ME, false)).toBe("quiet");
+  });
+
+  it("au bout de son temps : manqué, ou en cours quand d'autres s'y parlent", () => {
+    expect(ringEnd(state({ live: 1 }), 0, ME, true)).toBe("missed");
+    expect(ringEnd(state({ live: 0 }), -120_000, ME, true)).toBe("missed");
+    expect(ringEnd(state({ live: 2 }), 0, ME, false)).toBe("on");
+    expect(ringEnd(state({ live: 3 }), -500, ME, false)).toBe("on");
+  });
+
+  it("l'appareil compte un peu plus long que le serveur : ce qu'il restait encore, à 3 s près, est la fin de la sonnerie", () => {
+    expect(ringEnd(state({ live: 1 }), LAG_MS, ME, true)).toBe("missed");
+    expect(ringEnd(state({ live: 2 }), LAG_MS, ME, false)).toBe("on");
+    expect(ringEnd(state({ live: 1 }), LAG_MS + 1, ME, true)).toBe("quiet");
+  });
+
+  it("état illisible : manqué au bout de son temps, sinon rien n'est su et rien n'est dit", () => {
+    expect(ringEnd(null, 0, ME, true)).toBe("missed");
+    expect(ringEnd(null, early, ME, true)).toBe("quiet");
+    expect(ringEnd(null, early, ME, false)).toBe("quiet");
   });
 });
 

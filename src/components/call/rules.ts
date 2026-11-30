@@ -40,6 +40,31 @@ export const othersTalk = (status: CallStatus | null) => !!status && !status.can
  */
 export const worthJoining = (status: CallStatus, after: number) => !status.cancelled && (status.status === "open" || status.status === "upcoming") && ((status.live ?? 0) > 0 || after < EMPTY_MS);
 
+/**
+ * A device counts a ring a little longer than the server does (what was left to ring took a moment
+ * to get here): a call the server no longer lists with this little left here, or less, rang its time.
+ */
+export const LAG_MS = 3_000;
+
+/**
+ * A call stopped ringing here before I answered it here: it rang its time, or the server no longer
+ * lists it as ringing for me. What is there to say about it? `status`: its state, null when it could
+ * not be read. `left`: what this device still counted for it. `direct`: a call between two people.
+ * `missed`: a missed call. `on`: others talk in it, it can still be joined. `quiet`: nothing to say.
+ */
+export function ringEnd(status: CallStatus | null, left: number, meId: string, direct: boolean): "missed" | "on" | "quiet" {
+  // Refused on another of my devices: not a call I missed.
+  if (status?.declined?.includes(meId)) return "quiet";
+  // Its caller gave up before anyone was there.
+  if (status?.cancelled) return "missed";
+  // It rang its time.
+  if (left <= LAG_MS) return othersTalk(status) ? "on" : "missed";
+  // The server stopped ringing me with time to spare. In a channel, others may have answered and
+  // left already: its room is closed, and I missed it. Otherwise I took it on another device
+  // (between two people nobody else can have), or nothing is known: nothing is concluded.
+  return status && !direct && status.status !== "open" && status.status !== "upcoming" ? "missed" : "quiet";
+}
+
 /** Where a call rings (the server's ringAudience): a direct conversation, a private channel of 8 people at most. */
 export const ringsIn = (c: Pick<Conversation, "kind" | "private" | "memberIds"> | undefined) => !!c && (c.kind === "dm" || (c.private && (c.memberIds?.length ?? 0) <= 8));
 

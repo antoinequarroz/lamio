@@ -108,12 +108,15 @@ export function CallCard({ call, createdAt, conversationId, mine }: { call: Call
     const timer = setInterval(read, over ? QUIET_MS : STATUS_MS);
     // Nothing is read while the page is hidden: back on it, what the card says may be minutes old.
     document.addEventListener("visibilitychange", read);
+    // Nor heard while the live events were cut: the caller may have hung up meanwhile (a call that is over has nothing left to hear).
+    const unlisten = listen((event) => event.type === "resync" && !over && read());
     return () => {
       stop = true;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", read);
+      unlisten();
     };
-  }, [call.slug, recent, over, here]);
+  }, [call.slug, recent, over, here, listen]);
 
   // I have just left this call: the room takes a moment to notice, so its card looks again shortly
   // after (else it would count me in until the next round).
