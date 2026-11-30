@@ -20,6 +20,22 @@
   --warn: #c98a04;
   --danger: #dc3a2f;
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 1px 2px rgba(20, 18, 14, 0.06), 0 8px 24px -12px rgba(20, 18, 14, 0.18);
+  /* Elevation: a hairline, a soft contact shadow and a long ambient one, so floating things read as lifted. */
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 1px 2px rgba(20, 18, 14, 0.05);
+  --elev-pop: 0 0 0 1px rgba(23, 22, 20, 0.04), 0 2px 4px rgba(20, 18, 14, 0.04), 0 14px 34px -10px rgba(20, 18, 14, 0.24), 0 28px 64px -28px rgba(20, 18, 14, 0.3);
+  --elev-dialog: 0 0 0 1px rgba(23, 22, 20, 0.04), 0 4px 12px rgba(20, 18, 14, 0.05), 0 34px 90px -24px rgba(20, 18, 14, 0.45);
+  --elev-page: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 1px 2px rgba(20, 18, 14, 0.04), 0 12px 40px -18px rgba(20, 18, 14, 0.22);
+  /* Behind a dialog. */
+  --scrim: rgba(24, 22, 18, 0.3);
+  /* Keyboard focus. */
+  --ring: color-mix(in oklab, var(--accent) 60%, transparent);
+  /* The tooltip: ink on light, a raised grey on dark. */
+  --tip-bg: #1f1e1b;
+  --tip-ink: #f6f4ef;
+  --tip-line: transparent;
+  /* Loading placeholders. */
+  --skeleton: rgba(23, 22, 20, 0.06);
+  --skeleton-shine: rgba(23, 22, 20, 0.11);
   --grain-opacity: 0.11;
   --grain-blend: multiply;
   --grain-filter: none;
@@ -44,6 +60,16 @@
     --accent-ink: #160f2e;
     --accent-soft: rgba(164, 136, 255, 0.18);
     --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+    --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.3);
+    --elev-pop: 0 0 0 1px rgba(255, 252, 245, 0.07), 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 16px 40px -10px rgba(0, 0, 0, 0.65), 0 30px 70px -30px rgba(0, 0, 0, 0.8);
+    --elev-dialog: 0 0 0 1px rgba(255, 252, 245, 0.07), 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 34px 90px -24px rgba(0, 0, 0, 0.85);
+    --elev-page: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 12px 40px -18px rgba(0, 0, 0, 0.7);
+    --scrim: rgba(0, 0, 0, 0.5);
+    --tip-bg: #2b2a27;
+    --tip-ink: #f3f1ec;
+    --tip-line: rgba(255, 252, 245, 0.09);
+    --skeleton: rgba(255, 252, 245, 0.05);
+    --skeleton-shine: rgba(255, 252, 245, 0.1);
     --grain-opacity: 0.07;
     --grain-blend: screen;
     --grain-filter: invert(1);
@@ -66,6 +92,16 @@
   --accent-ink: #160f2e;
   --accent-soft: rgba(164, 136, 255, 0.18);
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elev-pop: 0 0 0 1px rgba(255, 252, 245, 0.07), 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 16px 40px -10px rgba(0, 0, 0, 0.65), 0 30px 70px -30px rgba(0, 0, 0, 0.8);
+  --elev-dialog: 0 0 0 1px rgba(255, 252, 245, 0.07), 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 34px 90px -24px rgba(0, 0, 0, 0.85);
+  --elev-page: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 12px 40px -18px rgba(0, 0, 0, 0.7);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --tip-bg: #2b2a27;
+  --tip-ink: #f3f1ec;
+  --tip-line: rgba(255, 252, 245, 0.09);
+  --skeleton: rgba(255, 252, 245, 0.05);
+  --skeleton-shine: rgba(255, 252, 245, 0.1);
   --grain-opacity: 0.07;
   --grain-blend: screen;
   --grain-filter: invert(1);
@@ -111,6 +147,11 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --font-display: var(--font-display-serif), Georgia, serif;
   --shadow-card: var(--shadow);
+  --shadow-soft: var(--shadow-sm);
+  --shadow-pop: var(--elev-pop);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-page: var(--elev-page);
+  --color-scrim: var(--scrim);
 }
 
 html,
@@ -199,6 +240,99 @@ body::before {
   color: var(--accent-ink);
 }
 
+/* Keyboard focus, everywhere: a soft accent ring that follows the corners. In the base layer, so a
+   component that draws its own focus (outline-none + a ring, in the utilities layer) keeps it alone:
+   outside any layer, this rule would win over every utility and draw a second ring. */
+@layer base {
+  :where(button, a, summary, select, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="radio"], [role="switch"], [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+@layer components {
+  /* A native select with the app's chevron instead of the system's. */
+  .select {
+    appearance: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%238c8880' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='m7 10 5 5 5-5'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 14px;
+    padding-right: 1.85rem;
+    cursor: pointer;
+  }
+
+  /* Loading placeholder: a calm shimmer, the shape of what is coming. */
+  .skeleton {
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 45%, var(--skeleton) 90%) 0 0 / 220% 100%;
+    animation: shimmer 1.6s ease-in-out infinite;
+  }
+
+  /* A list that scrolls under its edges: the last rows fade instead of being cut. */
+  .fade-y {
+    mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 18px), transparent);
+  }
+  .fade-x {
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* Tooltip of an icon button (see components/tooltip.tsx): a small dark label, the shortcut beside it. */
+.tip {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--tip-line);
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.35);
+  animation: tip-in 140ms var(--ease-out) both;
+}
+.tip kbd {
+  display: inline-flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+}
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--tip-from, 3px)) scale(0.98);
+  }
+}
+
 /* Pressable elements give instant feedback. */
 .press {
   transition: transform 160ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
@@ -231,6 +365,17 @@ body::before {
   animation: rise 320ms var(--ease-out) both;
 }
 
+/* A side panel (a thread) slides in from the right. */
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.slide-in {
+  animation: slide-in 240ms var(--ease-out) both;
+}
+
 @keyframes pop {
   from {
     opacity: 0;
@@ -243,6 +388,17 @@ body::before {
 }
 .dialog-popup {
   animation: pop 220ms var(--ease-out) both;
+}
+/* A menu or a suggestion list opening under (or over) its button. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+.pop-in {
+  animation: pop-in 160ms var(--ease-out) both;
+  transform-origin: top;
 }
 @keyframes sheet {
   from {
@@ -278,9 +434,15 @@ body::before {
 
 @media (prefers-reduced-motion: reduce) {
   .rise,
+  .slide-in,
   .dialog-popup,
-  .dialog-backdrop {
+  .dialog-backdrop,
+  .tip,
+  .pop-in {
     animation: none;
+  }
+  .skeleton {
+    animation-duration: 4s;
   }
   .press:active {
     transform: none;

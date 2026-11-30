@@ -168,6 +168,31 @@ Relance les deux, le compte d'abord (`docker compose up -d` dans `~/compte/deplo
 - Retour en arrière : vide les trois lignes de `~/lamio/.env` et relance Lamio. Tout redevient comme avant.
 - L'app Mac doit être reconstruite une fois (`desktop/`), pour que la connexion par le Compte Postmelo reste dans sa fenêtre. En attendant, le mot de passe Lamio y fonctionne toujours.
 
+## Un canal par projet TickUp
+
+TickUp envoie ses événements à Lamio, qui les publie dans un canal par projet (`#projet-<nom>`, ouvert au premier message). Un jeton partagé, sur le VPS :
+
+```bash
+openssl rand -base64 32
+```
+
+Dans `~/lamio/.env` :
+
+```env
+TICKUP_WEBHOOK_TOKEN=<le jeton>
+```
+
+Dans `~/tickup/.env` :
+
+```env
+SUITE_WEBHOOK_URL=https://<adresse de Lamio>/api/hooks/tickup
+SUITE_WEBHOOK_TOKEN=<le même jeton>
+```
+
+Si TickUp et Lamio sont sur le même réseau Docker (`appnet`), `SUITE_WEBHOOK_URL=http://lamio:3000/api/hooks/tickup` évite de repasser par Caddy.
+
+Relance Lamio puis TickUp (`docker compose up -d --build` dans chaque `deploy`), et clique **Synchroniser les projets** dans TickUp, page Suite : les canaux des projets actifs s'ouvrent d'un coup et TickUp affiche la réponse de Lamio. Si Lamio est éteint, TickUp continue sans lui ; les événements de ce moment-là sont perdus. Retour en arrière : vide `SUITE_WEBHOOK_URL` dans TickUp et relance-le.
+
 ## 6. Sauvegardes
 
 ```bash
