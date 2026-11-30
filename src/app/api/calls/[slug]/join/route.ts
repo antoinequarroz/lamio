@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import { AlfredError, callEntry, validSlug } from "@/server/alfred";
+import { AlfredError, validSlug } from "@/server/alfred";
 import { currentUser } from "@/server/auth";
-import { answerCall, callCancelled, settleCall } from "@/server/calls";
-import { callStartedBy, mayJoinCall } from "@/server/db";
-import { publish } from "@/server/events";
+import { enterCall } from "@/server/call-entry";
+import { mayJoinCall } from "@/server/db";
 import { fail, unauthorized } from "@/server/http";
 
 /**
@@ -16,17 +15,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ slug: 
   if (!me) return unauthorized();
   const { slug } = await params;
   if (!validSlug(slug) || !mayJoinCall(slug, me.id)) return fail("Appel introuvable", 404);
-  // The person who called hung up a moment ago: nobody is waiting in that room.
-  if (callCancelled(slug)) return fail("L'appel est terminé.", 410);
   try {
-    const entry = await callEntry(slug, me.name);
-    // The hang-up may have crossed this answer while Alfred was asked: nobody is coming.
-    if (callCancelled(slug)) return fail("L'appel est terminé.", 410);
-    // The person who started the call enters it this way too, and that is not an answer.
-    if (callStartedBy(slug, me.id)) settleCall(slug, me.id);
-    else answerCall(slug, me.id);
-    publish({ type: "call", slug, action: "answered", userId: me.id }, [me.id]);
-    return NextResponse.json(entry);
+    const entry = await enterCall(slug, me);
+    // The person who called hung up, a moment ago or while Alfred was asked: nobody is waiting in that room.
+    return entry ? NextResponse.json(entry) : fail("L'appel est terminé.", 410);
   } catch (err) {
     if (err instanceof AlfredError) return fail(err.message, err.status);
     throw err;

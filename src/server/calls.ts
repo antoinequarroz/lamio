@@ -13,7 +13,7 @@ import type { PushAlert } from "./push/alert";
  * those seconds only means a call may ring a little longer.
  */
 
-type Ring = { until: number; cancelled: boolean; done: Set<string>; declined: Set<string>; answeredAt: number | null };
+type Ring = { until: number; cancelled: boolean; done: Set<string>; declined: Set<string>; answered: Set<string>; answeredAt: number | null };
 const globalForCalls = globalThis as unknown as { __rings?: Map<string, Ring> };
 const rings = (globalForCalls.__rings ??= new Map<string, Ring>());
 
@@ -23,14 +23,16 @@ const KEEP_MS = 2 * RING_MS;
 function ringOf(slug: string, nowMs: number): Ring {
   for (const [s, r] of rings) if (r.until <= nowMs) rings.delete(s);
   let ring = rings.get(slug);
-  if (!ring) rings.set(slug, (ring = { until: nowMs + KEEP_MS, cancelled: false, done: new Set(), declined: new Set(), answeredAt: null }));
+  if (!ring) rings.set(slug, (ring = { until: nowMs + KEEP_MS, cancelled: false, done: new Set(), declined: new Set(), answered: new Set(), answeredAt: null }));
   return ring;
 }
 
 /**
  * The caller hung up without having seen anyone in the call. False when it was known already (the
  * page says it twice when it closes). Someone may have answered at that very second: the call is
- * over all the same, their call screen is told and closes (nobody is coming).
+ * over all the same (nobody is coming): the entry they were taking is refused, and a call screen
+ * already open is told and closes. The cancel route does not come here when two people or more are
+ * in the call: those keep it.
  */
 export function cancelCall(slug: string, nowMs = Date.now()): boolean {
   const ring = ringOf(slug, nowMs);
@@ -47,6 +49,16 @@ export function callCancelled(slug: string, nowMs = Date.now()): boolean {
 /** This person answered the call or declined it, on one of their devices: it stops ringing on the others. */
 export function settleCall(slug: string, userId: string, nowMs = Date.now()) {
   ringOf(slug, nowMs).done.add(userId);
+}
+
+/**
+ * Takes back a settleCall: this person was entering the call and Alfred did not let them in. They
+ * have not answered: it rings on for them, and it is a missed call if nobody lets them in before it
+ * stops. Unless they got in or declined on another device meanwhile: that stands.
+ */
+export function unsettleCall(slug: string, userId: string) {
+  const ring = rings.get(slug);
+  if (ring && !ring.answered.has(userId) && !ring.declined.has(userId)) ring.done.delete(userId);
 }
 
 /** This person declined the call: remembered for the caller's screen, which may ask after the event went by. */
@@ -66,7 +78,14 @@ export function callDeclined(slug: string, nowMs = Date.now()): string[] {
 export function answerCall(slug: string, userId: string, nowMs = Date.now()) {
   const ring = ringOf(slug, nowMs);
   ring.done.add(userId);
+  ring.answered.add(userId);
   ring.answeredAt ??= nowMs;
+}
+
+/** Whether someone other than the person who started it has entered a call that can still ring. */
+export function callAnswered(slug: string, nowMs = Date.now()): boolean {
+  const ring = rings.get(slug);
+  return !!ring && ring.until > nowMs && ring.answeredAt !== null;
 }
 
 /**
@@ -100,6 +119,32 @@ export const missedCallAlert = (slug: string, conversationId: string, callerName
   id: `call-${slug}`,
   title: `Appel manqué ${ofName(callerName)}`,
   body: "Touche pour ouvrir la conversation et rappeler.",
+  url: `/c/${conversationId}`,
+  thread: "call",
+  quiet: true,
+});
+
+/**
+ * The same swap when the call stopped ringing but goes on: others answered it and are talking. Not a
+ * missed call, one that can still be joined. `where`: the channel as its people name it ("#clients").
+ */
+export const ongoingCallAlert = (slug: string, conversationId: string, callerName: string, where: string | null): PushAlert => ({
+  id: `call-${slug}`,
+  title: "Appel en cours",
+  body: `${callerName.trim().split(/\s+/)[0]} est en appel dans ${where || "Lamio"}. Touche pour rejoindre.`,
+  url: `/c/${conversationId}`,
+  thread: "call",
+  quiet: true,
+});
+
+/**
+ * And when the person answered or declined on another device: the iPhone in the pocket would keep
+ * "… t'appelle" on its lock screen for good. It says what became of that call instead.
+ */
+export const settledCallAlert = (slug: string, conversationId: string, callerName: string, how: "answered" | "declined"): PushAlert => ({
+  id: `call-${slug}`,
+  title: `Appel ${ofName(callerName)}`,
+  body: how === "answered" ? "Tu as répondu." : "Tu as refusé cet appel.",
   url: `/c/${conversationId}`,
   thread: "call",
   quiet: true,
