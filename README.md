@@ -24,6 +24,7 @@ Lamio fait partie de la même suite que [Cairn](https://github.com/antoinequarro
 - **Recherche ⌘K** : aller à un canal, une personne, une action, ou retrouver un message et y sauter.
 - **Webhooks entrants** : dans les réglages d'un canal, sa créatrice (ou une administratrice) crée une adresse secrète par laquelle une autre application y écrit, par exemple les alertes d'Orbi. `POST <adresse>` avec `{"text": "…"}` (ou `title`, `body`, `url`) ; 30 messages par minute au plus. L'adresse ne s'affiche qu'une fois ; la supprimer la coupe aussitôt.
 - **Un canal par projet TickUp** : avec `TICKUP_WEBHOOK_TOKEN`, TickUp envoie ses événements à `/api/hooks/tickup` et chaque projet a son canal public, `#projet-<nom>`, ouvert à son premier message : ticket créé, terminé, déplacé, attribué, commenté ou supprimé. Les messages viennent du compte « TickUp » (une appli, pas une personne). 60 messages par minute et par projet au plus. Le bouton « Synchroniser les projets » de TickUp (page Suite) ouvre d'un coup les canaux des projets actifs. Si Lamio est éteint, TickUp continue sans lui : les événements de ce moment-là sont perdus.
+- **Les tableaux de StickUp** : avec `STICKUP_WEBHOOK_TOKEN`, StickUp envoie ses événements à `/api/hooks/stickup` et le compte « StickUp » les publie dans `#tableaux`, ouvert au premier message : tableau créé, archivé, mis à la corbeille ou restauré, mention dans un commentaire, nouvelle version. Les tableaux réservés aux personnes invitées n'y apparaissent pas. 30 messages par minute au plus.
 - **Modules** : la liste des outils de la suite, et ceux qui sont branchés.
 - **Une seule connexion** : Cairn et Metricove s'ouvrent avec le compte Lamio, sans autre mot de passe. Les administrateurs y entrent toujours, et choisissent module par module quels membres y ont accès.
 - **Clair et sombre** : comme l'appareil, ou forcé dans Réglages.
@@ -59,6 +60,7 @@ Copier `.env.example` en `.env.local` (en local) ou `.env` (sur le VPS). Rien n'
 | `COMPTE_URL`, `COMPTE_CLIENT_SECRET`, `APP_URL` | Branche Lamio sur le Compte Postmelo (compte unique de la suite). Voir [docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md). |
 | `CAIRN_SSO_SECRET`, `METRICOVE_SSO_SECRET`, … | Secret partagé avec l'outil (32 caractères au moins), pour y entrer avec son compte Lamio. |
 | `TICKUP_WEBHOOK_TOKEN` | Jeton partagé avec TickUp (24 caractères au moins), pour qu'il publie dans un canal par projet. Dans le `.env` de TickUp : `SUITE_WEBHOOK_URL=<adresse de Lamio>/api/hooks/tickup` et `SUITE_WEBHOOK_TOKEN=<le même jeton>`. |
+| `STICKUP_WEBHOOK_TOKEN` | Jeton partagé avec StickUp (24 caractères au moins), pour qu'il publie dans `#tableaux`. Dans le `.env` de StickUp : `SUITE_WEBHOOK_URL=<adresse de Lamio>/api/hooks/stickup` et `SUITE_WEBHOOK_TOKEN=<le même jeton>`. |
 
 ## Les modules
 
