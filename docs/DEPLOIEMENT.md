@@ -193,6 +193,19 @@ Si TickUp et Lamio sont sur le même réseau Docker (`appnet`), `SUITE_WEBHOOK_U
 
 Relance Lamio puis TickUp (`docker compose up -d --build` dans chaque `deploy`), et clique **Synchroniser les projets** dans TickUp, page Suite : les canaux des projets actifs s'ouvrent d'un coup et TickUp affiche la réponse de Lamio. Si Lamio est éteint, TickUp continue sans lui ; les événements de ce moment-là sont perdus. Retour en arrière : vide `SUITE_WEBHOOK_URL` dans TickUp et relance-le.
 
+
+## Les tableaux de StickUp dans #tableaux
+
+StickUp envoie ses événements à Lamio, qui les publie dans `#tableaux` (ouvert au premier message par le compte « StickUp »). Un jeton partagé : `openssl rand -base64 32`.
+
+Dans le `.env` de Lamio : `STICKUP_WEBHOOK_TOKEN=<le jeton>`. Dans `~/stickup/.env` :
+
+```sh
+SUITE_WEBHOOK_URL=https://<adresse de Lamio>/api/hooks/stickup
+SUITE_WEBHOOK_TOKEN=<le même jeton>
+```
+
+Relance Lamio puis StickUp, et crée un tableau : il s'annonce dans `#tableaux`. Si Lamio est éteint, StickUp continue sans lui. Retour en arrière : vide `SUITE_WEBHOOK_URL` dans StickUp.
 ## 6. Sauvegardes
 
 ```bash
