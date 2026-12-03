@@ -60,6 +60,14 @@ const MODULES: ModuleDef[] = [
     env: "TICKUP_URL",
   },
   {
+    id: "tableaux",
+    name: "StickUp",
+    role: "Tableau blanc",
+    description: "Post-its, formes, flèches et cadres sur un tableau infini, à plusieurs et en direct.",
+    icon: "board",
+    env: "STICKUP_URL",
+  },
+  {
     id: "studio",
     name: "Nino",
     role: "Régie vidéo",
