@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { body, fail } from "@/server/http";
 import { postInBoards, readAppUrl, stickupToken, stickupTokenProblem } from "@/server/stickup";
-import { eventText, validBearer } from "@/server/tickup";
+import { eventText, validBearer } from "@/server/tickup-events";
 import { withinRate } from "@/server/webhook";
 
 export const dynamic = "force-dynamic";
