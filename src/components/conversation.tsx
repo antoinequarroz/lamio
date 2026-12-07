@@ -372,16 +372,17 @@ function ThreadPanel({ conversationId, parentId, where, onClose, onParentChange,
 
   return (
     <aside aria-label="Fil de réponses" className="slide-in flex w-[400px] shrink-0 flex-col border-l border-line bg-surface-2/40 max-lg:w-auto max-lg:flex-1 max-lg:border-l-0">
-      <header className="flex items-center gap-2.5 border-b border-line py-3.5 pr-3 pl-5 max-md:py-2.5 max-md:pl-3">
-        <button onClick={onClose} aria-label="Retour à la conversation" className="-ml-1 flex size-9 items-center justify-center rounded-lg text-ink-2 lg:hidden">
-          <ArrowLeft className="size-[18px]" />
+      <header className="flex items-center gap-2.5 border-b border-line py-3.5 pr-3 pl-5 max-md:gap-1 max-md:py-1.5 max-md:pl-1">
+        <button onClick={onClose} aria-label="Retour à la conversation" className="press -ml-1 flex size-9 items-center justify-center rounded-lg text-ink-2 lg:hidden max-md:size-10 max-md:rounded-full max-md:text-accent">
+          <ArrowLeft className="size-[18px] max-md:hidden" />
+          <ChevronLeft className="size-7 md:hidden" strokeWidth={2.2} />
         </button>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent max-lg:hidden">
           <MessageSquareText className="size-4" strokeWidth={2.1} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-[24px] leading-none">Fil</h2>
-          <p className="mt-1 truncate text-[12.5px] text-ink-3">{where}</p>
+          <h2 className="font-display text-[24px] leading-none max-md:font-sans max-md:text-[17px] max-md:font-semibold max-md:leading-tight">Fil</h2>
+          <p className="mt-1 truncate text-[12.5px] text-ink-3 max-md:mt-0">{where}</p>
         </div>
         <button onClick={onClose} aria-label="Fermer le fil" data-tip="Fermer le fil (Échap)" className="press flex size-8 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/5 hover:text-ink max-lg:hidden">
           <X className="size-4" />

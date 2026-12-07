@@ -14,6 +14,12 @@ export function subscribe(userId: string, send: Listener["send"]) {
   return () => void listeners.delete(listener);
 }
 
+/** Whether an open app of this person is listening right now. */
+export function listening(userId: string) {
+  for (const l of listeners) if (l.userId === userId) return true;
+  return false;
+}
+
 export function publish(event: ServerEvent, audience: "all" | string[]) {
   for (const l of listeners) {
     if (audience !== "all" && !audience.includes(l.userId)) continue;

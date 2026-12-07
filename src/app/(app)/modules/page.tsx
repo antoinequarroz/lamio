@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, KeyRound } from "lucide-react";
+import { ArrowUpRight, ChevronRight, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -31,8 +31,11 @@ export default function ModulesPage() {
 
   return (
     <>
-      <PageHeader title="Modules" subtitle={`${APP_NAME} est la base. Les autres outils de la suite viennent s'y brancher un par un.`} />
-      <div className="scroll-thin flex-1 overflow-y-auto p-7 max-md:p-4">
+      <MobileModules onAccess={setAccessFor} />
+      <div className="contents max-md:hidden">
+        <PageHeader title="Modules" subtitle={`${APP_NAME} est la base. Les autres outils de la suite viennent s'y brancher un par un.`} />
+      </div>
+      <div className="scroll-thin flex-1 overflow-y-auto p-7 max-md:hidden">
         <div className="mx-auto grid max-w-[900px] gap-4 sm:grid-cols-2">
           {modules.map((m, i) => {
             const status = STATUS[m.status];
@@ -134,5 +137,70 @@ function AccessDialog({ module, onClose }: { module: ModuleInfo; onClose: () => 
         })}
       </ul>
     </Modal>
+  );
+}
+
+/** The phone's Modules, as a list on the iPhone's home: the tools grouped by state, one tap to open. */
+function MobileModules({ onAccess }: { onAccess: (id: string) => void }) {
+  const { me, modules } = useApp();
+  const groups: { title: string; list: ModuleInfo[] }[] = [
+    { title: "Dans " + APP_NAME, list: modules.filter((m) => m.status === "core") },
+    { title: "Branchés", list: modules.filter((m) => m.status === "linked") },
+    { title: "Bientôt", list: modules.filter((m) => m.status === "soon") },
+  ];
+  const row = (m: ModuleInfo) => {
+    const link = moduleLink(m);
+    const soon = m.status === "soon";
+    const body = (
+      <>
+        <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-[12px] border border-line bg-surface-2", soon && "opacity-50 grayscale")}>
+          <ModulePicto icon={m.icon} className="size-7" />
+        </span>
+        <span className="flex min-h-[64px] min-w-0 flex-1 items-center gap-2 border-b border-line py-2 pr-3">
+          <span className="min-w-0 flex-1">
+            <span className={cn("block truncate text-[16px] font-medium", soon && "text-ink-3")}>{m.name}</span>
+            <span className="block truncate text-[13px] text-ink-3">{m.url && !link && !m.href ? "Réservé : demande l'accès" : m.role}</span>
+          </span>
+          {(m.sso || m.embedded) && me.role === "admin" && (
+            <button onClick={(e) => (e.preventDefault(), e.stopPropagation(), onAccess(m.id))} aria-label={`Accès à ${m.name}`} className="press flex size-9 items-center justify-center rounded-full text-ink-3 active:bg-ink/[0.06]">
+              <KeyRound className="size-[17px]" />
+            </button>
+          )}
+          {m.href ? <ChevronRight className="size-[18px] text-ink-3" /> : link ? <ArrowUpRight className="size-[18px] text-accent" /> : null}
+        </span>
+      </>
+    );
+    const cls = "flex items-center gap-3 pl-3 active:bg-ink/[0.05]";
+    if (m.href)
+      return (
+        <Link key={m.id} href={m.href} className={cls}>
+          {body}
+        </Link>
+      );
+    if (link && !soon)
+      return (
+        <a key={m.id} href={link} target="_blank" rel="noreferrer" className={cls}>
+          {body}
+        </a>
+      );
+    return (
+      <div key={m.id} className={cls}>
+        {body}
+      </div>
+    );
+  };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-6 md:hidden">
+      <h1 className="px-4 pt-12 font-display text-[34px] leading-none">Modules</h1>
+      <p className="px-4 pt-1.5 text-[13.5px] text-ink-3">Les outils de la suite, branchés sur {APP_NAME}.</p>
+      {groups
+        .filter((g) => g.list.length)
+        .map((g) => (
+          <section key={g.title} className="mt-5">
+            <h2 className="px-5 pb-1.5 text-[13px] font-semibold tracking-wide text-ink-3 uppercase">{g.title}</h2>
+            <div className="mx-3 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft [&>*:last-child>span:last-child]:border-0">{g.list.map(row)}</div>
+          </section>
+        ))}
+    </div>
   );
 }

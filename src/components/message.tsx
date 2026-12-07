@@ -1,6 +1,7 @@
 "use client";
 
-import { Download, MessageSquare, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, Download, MessageSquare, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { splitMentions } from "@/lib/mentions";
@@ -34,8 +35,9 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
   const mentioned = m.mentionIds.length ? users.filter((u) => m.mentionIds.includes(u.id)) : [];
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
-  /** On a touch screen there is no hover: a tap on the message shows its actions. */
-  const [tapped, setTapped] = useState(false);
+  /** On a touch screen there is no hover: a long press opens the actions in a sheet, as on iOS. */
+  const [sheet, setSheet] = useState(false);
+  const press = useLongPress(() => !editing && setSheet(true));
   const mine = m.userId === me.id;
 
   const react = async (emoji: string) => {
@@ -47,9 +49,9 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
     }
   };
 
-  const remove = async () => {
-    const withReplies = m.replyCount > 0 ? ` Ses ${m.replyCount > 1 ? `${m.replyCount} réponses seront supprimées` : "réponse sera supprimée"} aussi.` : "";
-    if (!window.confirm(`Supprimer ce message ?${withReplies}`)) return;
+  const withReplies = m.replyCount > 0 ? ` Ses ${m.replyCount > 1 ? `${m.replyCount} réponses seront supprimées` : "réponse sera supprimée"} aussi.` : "";
+  const remove = async (confirmed = false) => {
+    if (!confirmed && !window.confirm(`Supprimer ce message ?${withReplies}`)) return;
     try {
       await api(`/api/messages/${m.id}`, { method: "DELETE" });
       onRemove(m);
@@ -58,13 +60,13 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
     }
   };
 
-  const toolbarOpen = picking || tapped;
+  const toolbarOpen = picking || sheet;
   const action = "press flex size-7 items-center justify-center rounded-[7px] text-ink-3 hover:bg-ink/[0.06] hover:text-ink";
 
   return (
     <div
       data-message={m.id}
-      onClick={() => window.matchMedia("(hover: none)").matches && setTapped((t) => !t)}
+      {...press}
       onMouseLeave={() => setPicking(false)}
       className={cn("group relative -mx-2.5 flex shrink-0 gap-3 rounded-[10px] px-2.5 py-0.5 transition-colors duration-100 hover:bg-ink/[0.025]", !grouped && "mt-3 pt-1", toolbarOpen && "bg-ink/[0.025]")}
     >
@@ -97,7 +99,7 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
           )
         )}
 
-        {m.call && <CallCard call={m.call} createdAt={m.createdAt} />}
+        {m.call && <CallCard call={m.call} createdAt={m.createdAt} conversationId={m.conversationId} mine={mine} />}
 
         {m.files.length > 0 && (
           <div className="mt-1.5 mb-1 flex flex-wrap gap-2">
@@ -156,7 +158,7 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
       {!editing && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={cn("absolute -top-4 right-2.5 z-[1] flex items-center gap-px rounded-[10px] border border-line-strong bg-surface p-[3px] shadow-pop transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100", toolbarOpen ? "opacity-100" : "opacity-0")}
+          className={cn("absolute -top-4 right-2.5 z-[1] flex items-center gap-px rounded-[10px] border border-line-strong bg-surface p-[3px] shadow-pop transition-opacity duration-100 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:hidden", picking ? "opacity-100" : "opacity-0")}
         >
           {picking ? (
             QUICK_REACTIONS.map((emoji) => (
@@ -187,7 +189,7 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
                 </button>
               )}
               {(mine || me.role === "admin") && (
-                <button onClick={remove} aria-label="Supprimer le message" title="Supprimer" className={cn(action, "hover:text-danger")}>
+                <button onClick={() => remove()} aria-label="Supprimer le message" title="Supprimer" className={cn(action, "hover:text-danger")}>
                   <Trash2 className="size-3.5" />
                 </button>
               )}
@@ -195,7 +197,132 @@ export function MessageItem({ message: m, grouped, inThread, onOpenThread, onCha
           )}
         </div>
       )}
+      {sheet && (
+        <MessageSheet
+          message={m}
+          canThread={!inThread}
+          canEdit={mine && !m.call}
+          canDelete={mine || me.role === "admin"}
+          deleteText={`Supprimer ce message ?${withReplies}`}
+          onReact={react}
+          onThread={() => onOpenThread?.(m)}
+          onEdit={() => setEditing(true)}
+          onDelete={() => remove(true)}
+          onClose={() => setSheet(false)}
+        />
+      )}
     </div>
+  );
+}
+
+/** Press and hold (touch screens only): fires once after a short wait, unless the finger moved (a scroll). */
+function useLongPress(fire: () => void) {
+  const timer = useRef<number | undefined>(undefined);
+  const start = useRef({ x: 0, y: 0 });
+  const cancel = () => window.clearTimeout(timer.current);
+  return {
+    onTouchStart: (e: React.TouchEvent) => {
+      if (e.touches.length !== 1 || (e.target as HTMLElement).closest("a, button, textarea, input")) return;
+      start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      cancel();
+      timer.current = window.setTimeout(() => {
+        navigator.vibrate?.(8);
+        fire();
+      }, 420);
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      const t = e.touches[0];
+      if (Math.abs(t.clientX - start.current.x) > 8 || Math.abs(t.clientY - start.current.y) > 8) cancel();
+    },
+    onTouchEnd: cancel,
+    onTouchCancel: cancel,
+    // No text selection menu or link preview on the hold: the sheet replaces them.
+    onContextMenu: (e: React.MouseEvent) => window.matchMedia("(hover: none)").matches && e.preventDefault(),
+  };
+}
+
+type SheetProps = {
+  message: Message;
+  canThread: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  deleteText: string;
+  onReact: (emoji: string) => void;
+  onThread: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+};
+
+/** A message's actions on a phone: the reactions in a row, then a list of actions, as an iOS action sheet. */
+function MessageSheet({ message: m, canThread, canEdit, canDelete, deleteText, onReact, onThread, onEdit, onDelete, onClose }: SheetProps) {
+  // Deleting asks twice, in the sheet itself (a browser dialog does not show in the iPhone app).
+  const [sure, setSure] = useState(false);
+  const run = (fn: () => void) => () => (onClose(), fn());
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(m.body);
+      toast.success("Texte copié");
+    } catch {
+      toast.error("Copie impossible");
+    }
+  };
+  const row = "flex h-[52px] w-full items-center gap-3 px-4 text-left text-[16.5px] active:bg-ink/[0.06]";
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex flex-col justify-end" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog-backdrop absolute inset-0 bg-scrim" onClick={onClose} />
+      <div role="dialog" aria-modal aria-label="Actions du message" className="dialog-popup sheet relative mx-2 mb-[calc(env(safe-area-inset-bottom)+8px)] flex flex-col gap-2">
+        <div className="overflow-hidden rounded-[18px] border border-line-strong bg-surface shadow-dialog">
+          <div className="flex justify-between gap-1 border-b border-line px-3 py-3">
+            {QUICK_REACTIONS.map((emoji) => (
+              <button key={emoji} onClick={run(() => onReact(emoji))} aria-label={`Réagir avec ${emoji}`} className="press flex size-10 items-center justify-center rounded-full bg-ink/[0.05] text-[21px] active:scale-110">
+                {emoji}
+              </button>
+            ))}
+          </div>
+          {m.body && <p className="border-b border-line px-4 py-2.5 text-[13.5px] text-ink-3"><span className="line-clamp-2">{m.body}</span></p>}
+          <div className="divide-y divide-line">
+            {canThread && (
+              <button onClick={run(onThread)} className={row}>
+                <MessageSquare className="size-5 text-accent" />
+                Répondre dans un fil
+              </button>
+            )}
+            {m.body && (
+              <button onClick={run(copy)} className={row}>
+                <Copy className="size-5 text-accent" />
+                Copier le texte
+              </button>
+            )}
+            {canEdit && (
+              <button onClick={run(onEdit)} className={row}>
+                <Pencil className="size-5 text-accent" />
+                Modifier
+              </button>
+            )}
+            {canDelete &&
+              (sure ? (
+                <button onClick={run(onDelete)} className={cn(row, "h-auto min-h-[52px] py-3 font-semibold text-danger")}>
+                  <Trash2 className="size-5 shrink-0" />
+                  <span>
+                    Supprimer pour de bon
+                    <span className="block text-[12.5px] font-normal text-ink-3">{deleteText}</span>
+                  </span>
+                </button>
+              ) : (
+                <button onClick={() => setSure(true)} className={cn(row, "text-danger")}>
+                  <Trash2 className="size-5" />
+                  Supprimer
+                </button>
+              ))}
+          </div>
+        </div>
+        <button onClick={onClose} className="h-[54px] rounded-[18px] border border-line-strong bg-surface text-[17px] font-semibold text-accent shadow-dialog active:bg-surface-2">
+          Annuler
+        </button>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

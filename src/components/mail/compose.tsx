@@ -1,6 +1,6 @@
 "use client";
 
-import { Bold, ChevronUp, Expand, File as FileIcon, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Minus, Paperclip, Quote, Send, Shrink, Trash2, Underline, X } from "lucide-react";
+import { ArrowUp, Bold, ChevronUp, Clock, Expand, File as FileIcon, Italic, Link2, List, ListOrdered, Loader2, Maximize2, Minimize2, Minus, Paperclip, Quote, Send, Shrink, Trash2, Underline, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStored } from "@/lib/use-stored";
@@ -310,7 +310,17 @@ export function Compose({ init, identities, onClose, onSent, onScheduled }: { in
         addFiles(e.dataTransfer.files);
       }}
     >
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4" onDoubleClick={(e) => e.target === e.currentTarget && (min ? setMin(false) : setSize(size === "normal" ? "large" : "normal"))}>
+      {/* On a phone, as Mail on iOS: « Annuler » on the left, the title in the middle, a round send button on the right. */}
+      <header className="relative flex h-12 shrink-0 items-center border-b border-line px-2 md:hidden">
+        <button onClick={() => void close()} className="press h-10 rounded-lg px-2 text-[16px] text-accent">
+          Annuler
+        </button>
+        <h2 className="pointer-events-none absolute inset-x-24 truncate text-center text-[17px] font-semibold">{title}</h2>
+        <button onClick={() => void send()} disabled={sending} aria-label="Envoyer" className="press ml-auto flex size-9 items-center justify-center rounded-full bg-accent text-accent-ink shadow-[0_6px_16px_-6px_var(--accent)] disabled:opacity-60">
+          {sending ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.6} />}
+        </button>
+      </header>
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4 max-md:hidden" onDoubleClick={(e) => e.target === e.currentTarget && (min ? setMin(false) : setSize(size === "normal" ? "large" : "normal"))}>
         <h2 className={cn("min-w-0 flex-1 truncate text-[14px] font-semibold", min && "cursor-pointer")} onClick={() => min && setMin(false)}>
           {min ? subject.trim() || title : title}
         </h2>
@@ -432,15 +442,17 @@ export function Compose({ init, identities, onClose, onSent, onScheduled }: { in
         <button
           onClick={() => void send()}
           disabled={sending}
-          className="press flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13.5px] font-medium text-accent-ink shadow-card hover:brightness-110 disabled:opacity-60"
+          className="press flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13.5px] font-medium text-accent-ink shadow-card hover:brightness-110 disabled:opacity-60 max-md:hidden"
         >
           {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           Envoyer
         </button>
         <WhenMenu kind="send" title="Programmer l'envoi" align="left" up onPick={(d) => void send(d)}>
           {(toggle, open) => (
-            <button onClick={toggle} disabled={sending} aria-label="Programmer l'envoi" title="Programmer l'envoi" aria-expanded={open} className={cn("press -ml-1 flex h-9 w-8 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/[0.05] hover:text-ink", open && "bg-ink/[0.05] text-ink")}>
-              <ChevronUp className="size-4" />
+            <button onClick={toggle} disabled={sending} aria-label="Programmer l'envoi" title="Programmer l'envoi" aria-expanded={open} className={cn("press -ml-1 flex h-9 w-8 items-center justify-center rounded-lg text-ink-3 hover:bg-ink/[0.05] hover:text-ink max-md:ml-0 max-md:w-auto max-md:gap-1.5 max-md:px-2 max-md:text-[14px] max-md:text-accent", open && "bg-ink/[0.05] text-ink")}>
+              <ChevronUp className="size-4 max-md:hidden" />
+              <Clock className="size-[18px] md:hidden" />
+              <span className="md:hidden">Programmer</span>
             </button>
           )}
         </WhenMenu>

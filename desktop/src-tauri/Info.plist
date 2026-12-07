@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Lamio utilise la caméra pendant tes appels vidéo.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lamio utilise le micro pendant tes appels.</string>
+</dict>
+</plist>

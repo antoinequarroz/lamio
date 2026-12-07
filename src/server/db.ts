@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mentionedIds } from "@/lib/mentions";
-import type { CallInfo, Conversation, FileInfo, Message, Role, SearchHit, User, Webhook } from "@/lib/types";
+import type { CallInfo, Conversation, FileInfo, Message, RingingCall, Role, SearchHit, User, Webhook } from "@/lib/types";
 
 export const dataDir = () => path.resolve(process.env.DATA_DIR ?? "./data");
 export const filesDir = () => path.join(dataDir(), "files");
@@ -224,6 +224,9 @@ export function db() {
   conn.exec("create index if not exists mail_messages_mid on mail_messages (user_id, message_id)");
   // A video call started in the conversation (its room lives in Alfred): {"slug","title"} as JSON.
   addColumn("messages", "call", "text");
+  // Few messages are calls: finding one by its room, or the calls young enough to ring, must not read every message.
+  conn.exec("create index if not exists messages_call_slug on messages (json_extract(call, '$.slug')) where call is not null");
+  conn.exec("create index if not exists messages_call_at on messages (created_at) where call is not null");
   // Mails, sorted inbox: what the headers say a mail is (null: not read yet), and how to leave its list.
   addColumn("mail_messages", "kind", "text");
   addColumn("mail_messages", "unsubscribe", "text");
@@ -266,6 +269,27 @@ export function db() {
   // The account of an incoming webhook: shown as the author of its messages, never as a person.
   addColumn("users", "bot", "integer not null default 0");
   conn.exec("create index if not exists messages_parent on messages (parent_id) where parent_id is not null");
+  // Calendar reminders: each person's choices (lead in minutes, null = never; muted = calendar ids as JSON).
+  // No row = the defaults (see server/reminders.ts). lead_since / lead_before: when the delay was
+  // chosen and the one it replaced, which the events already inside the new delay keep.
+  conn.exec(`create table if not exists calendar_prefs (
+    user_id text primary key references users (id) on delete cascade,
+    lead integer,
+    all_day integer not null default 0,
+    muted text not null default '[]',
+    updated_at text not null,
+    lead_since text,
+    lead_before integer
+  )`);
+  // Calendar reminders already sent: the only thing Lamio remembers of an event (key = the occurrence
+  // and its start), so nobody is told twice. Rows are forgotten after a few days.
+  conn.exec(`create table if not exists calendar_reminded (
+    user_id text not null references users (id) on delete cascade,
+    key text not null,
+    sent_at text not null,
+    primary key (user_id, key)
+  )`);
+  conn.exec("create index if not exists calendar_reminded_sent on calendar_reminded (sent_at)");
   globalForDb.__appDb = { dir, conn };
   return conn;
 }
@@ -548,7 +572,7 @@ function callOf(raw: string | null | undefined): CallInfo | null {
   if (!raw) return null;
   try {
     const c = JSON.parse(raw) as CallInfo;
-    return typeof c.slug === "string" && typeof c.title === "string" ? { slug: c.slug, title: c.title } : null;
+    return typeof c.slug === "string" && typeof c.title === "string" ? { slug: c.slug, title: c.title, ...(c.video === false && { video: false }) } : null;
   } catch {
     return null;
   }
@@ -610,6 +634,48 @@ export function callTitle(conversationId: string, userId: string): string {
 export function mayJoinCall(slug: string, userId: string): boolean {
   const rows = db().prepare("select conversation_id from messages where call is not null and json_extract(call, '$.slug') = ?").all(slug) as { conversation_id: string }[];
   return rows.some((r) => accessTo(r.conversation_id, userId) !== null);
+}
+
+/** A private channel larger than this does not ring: its call shows as an invitation, like in a public channel. */
+const RING_MAX = 8;
+/** How long a call rings. After that it is a missed call: its card stays in the conversation. */
+export const RING_MS = 45_000;
+
+/**
+ * Who a call started here rings, like a phone: the other person of a direct conversation, the
+ * members of a small private channel. A public channel rings nobody (its members get the invitation).
+ */
+export function ringAudience(conversationId: string, callerId: string): string[] {
+  const c = db().prepare("select kind, private from conversations where id = ?").get(conversationId) as { kind: string; private: number } | undefined;
+  if (!c || (c.kind === "channel" && !c.private)) return [];
+  const others = listMembers(conversationId).filter((id) => id !== callerId);
+  return c.kind === "dm" || others.length < RING_MAX ? others : [];
+}
+
+/** The calls ringing for this person right now (asked when the app opens: the live event may have been missed). */
+export function ringingCalls(userId: string, nowMs = Date.now()): RingingCall[] {
+  const since = new Date(nowMs - RING_MS).toISOString();
+  const rows = db().prepare("select id, conversation_id, user_id, created_at, call from messages where call is not null and created_at > ? and user_id != ? order by id desc limit 20").all(since, userId) as { id: number; conversation_id: string; user_id: string; created_at: string; call: string }[];
+  // Called twice in a row from the same place: only the last call rings.
+  const seen = new Set<string>();
+  return rows.flatMap((r) => {
+    if (seen.has(r.conversation_id)) return [];
+    seen.add(r.conversation_id);
+    const call = callOf(r.call);
+    return call && ringAudience(r.conversation_id, r.user_id).includes(userId) ? [{ call, conversationId: r.conversation_id, messageId: r.id, fromId: r.user_id, at: r.created_at, ringsFor: Math.max(0, RING_MS - (nowMs - Date.parse(r.created_at))) }] : [];
+  });
+}
+
+/** Where this person started this call, less than `withinMs` ago (by default: while it can still ring). */
+export function callStartedBy(slug: string, userId: string, nowMs = Date.now(), withinMs = RING_MS): string | null {
+  const since = new Date(nowMs - withinMs).toISOString();
+  const row = db().prepare("select conversation_id from messages where call is not null and json_extract(call, '$.slug') = ? and user_id = ? and created_at > ? order by id limit 1").get(slug, userId, since) as { conversation_id: string } | undefined;
+  return row?.conversation_id ?? null;
+}
+
+/** The conversations where this call was started (one, in practice), to tell their people about it. */
+export function callConversations(slug: string): string[] {
+  return (db().prepare("select distinct conversation_id from messages where call is not null and json_extract(call, '$.slug') = ?").all(slug) as { conversation_id: string }[]).map((r) => r.conversation_id);
 }
 
 /** The replies of a thread, oldest first. */

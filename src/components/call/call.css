@@ -1,0 +1,181 @@
+/* The call screens are always dark, like a cinema: the same tokens as the dark theme (globals.css),
+   so the usual classes (bg-surface, text-ink, bg-accent…) give the right colours inside. */
+.call-dark {
+  --bg: #0f0f0e;
+  --bg-2: #151513;
+  --surface: #1a1a18;
+  --surface-2: #222220;
+  --line: rgba(255, 252, 245, 0.08);
+  --line-strong: rgba(255, 252, 245, 0.16);
+  --ink: #f3f1ec;
+  --ink-2: #b2aea6;
+  --ink-3: #75726b;
+  --accent: #a488ff;
+  --accent-ink: #160f2e;
+  --accent-soft: rgba(164, 136, 255, 0.18);
+  --ok: #35c46f;
+  --danger: #f0483c;
+  color: var(--ink);
+  color-scheme: dark;
+}
+
+/* Someone who is being called: rings leave their picture, one after the other.
+   `--ripple`: how far they go (less in a card, where they must stay inside). */
+@keyframes call-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(var(--ripple, 2.1));
+    opacity: 0;
+  }
+}
+.call-ripple {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--accent);
+  animation: call-ripple 2.4s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  pointer-events: none;
+}
+.call-ripple:nth-child(2) {
+  animation-delay: 0.8s;
+}
+.call-ripple:nth-child(3) {
+  animation-delay: 1.6s;
+}
+
+/* The incoming call arrives: from the top right on a computer, from below on a phone. */
+@keyframes call-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.call-in {
+  animation: call-in 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+@keyframes call-rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 767px) {
+  .call-in {
+    animation-name: call-rise;
+    animation-duration: 420ms;
+  }
+}
+
+/* The green button asks to be pressed. */
+@keyframes call-nudge {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  12% {
+    transform: translateY(-4px) rotate(-8deg);
+  }
+  24% {
+    transform: translateY(0) rotate(8deg);
+  }
+  36% {
+    transform: translateY(-2px) rotate(-4deg);
+  }
+  48% {
+    transform: translateY(0);
+  }
+}
+.call-nudge {
+  animation: call-nudge 1.8s ease-in-out infinite;
+}
+
+/* Who is speaking: a quiet halo around their picture. */
+.call-speaking {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 6px var(--accent-soft);
+}
+
+/* Waiting for an answer: three dots that breathe. */
+@keyframes call-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+.call-dots > span {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 2px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: call-dot 1.4s infinite both;
+}
+.call-dots > span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.call-dots > span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+/* My own picture is a mirror (only the front camera): what people expect to see of themselves. */
+.call-mirror {
+  transform: scaleX(-1);
+}
+
+/* A toast must never sit on what a call needs to be touched or read. The app's toasts come at the
+   top of a phone and at the bottom right of a computer (the Toaster of app-shell.tsx): here they
+   step aside for the call screens. The later rule wins when two of them are on screen. */
+@media (max-width: 767px) {
+  /* The large call: below its header (the name, the clock, "Réduire"). */
+  body:has([data-call="large"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 52px) !important;
+  }
+  /* A second call that rings over it: below its card. */
+  body:has([data-call="banner"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 104px) !important;
+  }
+  /* "Activer le son", under the header of the large call. */
+  body:has([data-call-sound]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 108px) !important;
+  }
+  /* The reduced call in a top corner: below it, wherever the keyboard pushed it (see useCorner). */
+  body:has([data-call="small"][data-corner^="t"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 242px + var(--vv-top, 0px)) !important;
+  }
+  /* A call that rings takes the whole screen: below who calls, far above "Refuser" and "Accepter". */
+  body:has([data-call="ringing"]) [data-sonner-toaster][data-y-position="top"] {
+    top: calc(env(safe-area-inset-top) + 316px) !important;
+  }
+}
+@media (min-width: 768px) {
+  /* The reduced call in the bottom right corner, where the toasts come: they go above it. */
+  body:has([data-call="small"][data-corner="br"]) [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] {
+    bottom: calc(env(safe-area-inset-bottom) + 318px) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-ripple,
+  .call-nudge,
+  .call-in,
+  .call-dots > span {
+    animation: none;
+  }
+}
