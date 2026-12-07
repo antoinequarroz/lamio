@@ -1,5 +1,5 @@
 import { BrandIcon } from "./logo";
-import { CalendarDays, Clapperboard, FileText, KanbanSquare, LayoutGrid, MessagesSquare, Send, type LucideProps } from "lucide-react";
+import { CalendarDays, Clapperboard, FileText, KanbanSquare, LayoutGrid, MessagesSquare, Send, StickyNote, type LucideProps } from "lucide-react";
 
 const ICONS: Record<string, React.ComponentType<LucideProps>> = {
   messages: MessagesSquare,
@@ -8,6 +8,7 @@ const ICONS: Record<string, React.ComponentType<LucideProps>> = {
   agenda: CalendarDays,
   studio: Clapperboard,
   projects: KanbanSquare,
+  board: StickyNote,
 };
 
 export function ModuleIcon({ icon, ...props }: { icon: string } & LucideProps) {
@@ -23,6 +24,7 @@ const PICTOS: Record<string, string> = {
   agenda: "alfred",
   projects: "tickup",
   studio: "nino",
+  board: "stickup",
 };
 
 /** The tool's own picto when the kit has one, otherwise its generic icon. */

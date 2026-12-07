@@ -10,6 +10,7 @@ describe("modules", () => {
     expect(modules.find((m) => m.name === "Metricove")).toMatchObject({ status: "soon" });
     expect(listModules({ TICKUP_URL: "https://tickup.exemple.ch" }).find((m) => m.name === "TickUp")).toMatchObject({ id: "projets", status: "linked", url: "https://tickup.exemple.ch" });
     expect(modules.find((m) => m.name === "Cairn")?.sso).toBeUndefined();
+    expect(listModules({ STICKUP_URL: "https://stickup.exemple.ch/" }).find((m) => m.name === "StickUp")).toMatchObject({ id: "tableaux", status: "linked", url: "https://stickup.exemple.ch", icon: "board" });
   });
 
   it("Alfred s'affiche aussi dans Lamio (onglet Calendrier) quand son jeton est donné", () => {
