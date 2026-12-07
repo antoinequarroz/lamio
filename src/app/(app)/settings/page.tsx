@@ -1,9 +1,10 @@
 "use client";
 
-import { Bell, BellOff, LogOut, Monitor, Moon, Sun } from "lucide-react";
-import { useState } from "react";
+import { Bell, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Sun, UserRound, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Avatar, Button, Card, Field, inputClass, PageHeader } from "@/components/ui";
+import { MailSettings } from "@/components/mail-settings";
+import { Avatar, Button, Card, CardTitle, Field, inputClass, PageHeader, Switch } from "@/components/ui";
 import { setNotifications, useNotificationState } from "@/lib/notifications";
 import { useApp } from "@/lib/store";
 import { setTheme, type Theme, useTheme } from "@/lib/theme";
@@ -15,31 +16,91 @@ const THEMES: { value: Theme; label: string; Icon: typeof Sun }[] = [
   { value: "dark", label: "Sombre", Icon: Moon },
 ];
 
+const SECTIONS = [
+  { id: "profil", label: "Profil", Icon: UserRound },
+  { id: "apparence", label: "Apparence", Icon: Palette },
+  { id: "notifications", label: "Notifications", Icon: Bell },
+  { id: "mails", label: "Mails", Icon: Mail },
+  { id: "mot-de-passe", label: "Mot de passe", Icon: KeyRound },
+  { id: "membres", label: "Membres", Icon: Users, admin: true },
+  { id: "session", label: "Session", Icon: LogOut },
+];
+
 export default function SettingsPage() {
   const { me } = useApp();
+  const scroller = useRef<HTMLDivElement>(null);
+  const sections = SECTIONS.filter((x) => !x.admin || me.role === "admin");
+  const [current, setCurrent] = useState(sections[0].id);
+
+  // The contents follow the reading: the section at the top of the page is lit.
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setCurrent(top.target.id);
+      },
+      { root, rootMargin: "0px 0px -65% 0px" },
+    );
+    root.querySelectorAll("[data-section]").forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [me.role]);
+
   return (
     <>
-      <PageHeader title="Réglages" />
-      <div className="scroll-thin flex-1 overflow-y-auto p-7 max-md:p-4">
-        <div className="mx-auto flex max-w-[560px] flex-col gap-4">
-          <Profile />
-          <Appearance />
-          <Notifications />
-          <Password />
-          {me.role === "admin" && <Members />}
-          <Session />
+      <PageHeader title="Réglages" subtitle="Ton profil, l'apparence de Lamio, tes mails et ton équipe." />
+      <div ref={scroller} className="scroll-thin flex-1 overflow-y-auto px-7 pt-6 pb-16 max-md:p-4">
+        <div className="mx-auto flex max-w-[880px] gap-10">
+          <nav aria-label="Sommaire des réglages" className="sticky top-0 flex h-fit w-[180px] shrink-0 flex-col gap-px max-lg:hidden">
+            {sections.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                aria-current={current === id ? "true" : undefined}
+                className={cn("press flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] transition-colors", current === id ? "bg-surface font-medium text-ink shadow-soft ring-1 ring-line" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink")}
+              >
+                <Icon className={cn("size-4", current === id ? "text-accent" : "text-ink-3")} />
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="flex min-w-0 max-w-[640px] flex-1 flex-col gap-4">
+            <Section id="profil">
+              <Profile />
+            </Section>
+            <Section id="apparence">
+              <Appearance />
+            </Section>
+            <Section id="notifications">
+              <Notifications />
+            </Section>
+            <Section id="mails">
+              <MailSettings />
+            </Section>
+            <Section id="mot-de-passe">
+              <Password />
+            </Section>
+            {me.role === "admin" && (
+              <Section id="membres">
+                <Members />
+              </Section>
+            )}
+            <Section id="session">
+              <Session />
+            </Section>
+          </div>
         </div>
       </div>
     </>
   );
 }
 
-function Title({ children, hint }: { children: React.ReactNode; hint?: string }) {
+function Section({ id, children }: { id: string; children: React.ReactNode }) {
   return (
-    <div>
-      <h2 className="text-[15px] font-medium">{children}</h2>
-      {hint && <p className="mt-1 text-[13px] text-ink-3">{hint}</p>}
-    </div>
+    <section id={id} data-section className="scroll-mt-2">
+      {children}
+    </section>
   );
 }
 
@@ -63,15 +124,29 @@ function Profile() {
   };
 
   return (
-    <Card>
-      <form onSubmit={save} className="flex flex-col gap-3">
-        <Title hint={me.email}>Profil</Title>
-        <Field label="Nom affiché">
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={inputClass} />
-        </Field>
-        <Button variant="primary" className="self-start" disabled={busy || !name.trim() || name.trim() === me.name}>
-          Enregistrer
-        </Button>
+    <Card className="overflow-hidden !p-0">
+      {/* A soft band in the accent colour, the face sitting on its edge. */}
+      <div className="h-20 bg-[radial-gradient(120%_140%_at_0%_0%,color-mix(in_oklab,var(--accent)_30%,transparent),transparent_60%),radial-gradient(90%_120%_at_100%_0%,color-mix(in_oklab,var(--accent)_14%,transparent),transparent_70%)] bg-accent-soft/40" aria-hidden />
+      <form onSubmit={save} className="flex flex-col gap-4 px-5 pb-5">
+        <div className="-mt-8 flex items-end gap-4">
+          <Avatar id={me.id} name={name || me.name} size="2xl" className="ring-4 ring-surface" />
+          <div className="min-w-0 pb-1">
+            <p className="truncate font-display text-[26px] leading-none">{name.trim() || me.name}</p>
+            <p className="mt-1 truncate text-[13px] text-ink-3">
+              {me.email} · {me.role === "admin" ? "Administrateur" : "Membre"}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-end gap-2 max-sm:flex-col max-sm:items-stretch">
+          <div className="min-w-0 flex-1">
+            <Field label="Nom affiché">
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={inputClass} />
+            </Field>
+          </div>
+          <Button variant="primary" className="h-10" disabled={busy || !name.trim() || name.trim() === me.name}>
+            Enregistrer
+          </Button>
+        </div>
       </form>
     </Card>
   );
@@ -80,20 +155,25 @@ function Profile() {
 function Appearance() {
   const theme = useTheme();
   return (
-    <Card className="flex flex-col gap-3">
-      <Title hint="Clair, sombre, ou comme ton appareil.">Apparence</Title>
-      <div className="flex gap-1 self-start rounded-lg border border-line bg-surface-2 p-1">
-        {THEMES.map(({ value, label, Icon }) => (
-          <button
-            key={value}
-            onClick={() => setTheme(value)}
-            aria-pressed={theme === value}
-            className={cn("press flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px]", theme === value ? "bg-surface font-medium text-ink shadow-card" : "text-ink-2 hover:text-ink")}
-          >
-            <Icon className={cn("size-4", theme === value ? "text-accent" : "text-ink-3")} />
-            {label}
-          </button>
-        ))}
+    <Card className="flex flex-col gap-4">
+      <CardTitle icon={<Palette />} hint="Clair, sombre, ou comme ton appareil.">
+        Apparence
+      </CardTitle>
+      <div role="radiogroup" aria-label="Thème" className="grid grid-cols-3 gap-3 max-sm:gap-2">
+        {THEMES.map(({ value, label, Icon }) => {
+          const on = theme === value;
+          return (
+            <button key={value} role="radio" aria-checked={on} onClick={() => setTheme(value)} className="press group flex flex-col gap-2 text-left">
+              <span className={cn("block overflow-hidden rounded-xl border-2 transition-colors", on ? "border-accent shadow-[0_0_0_3px_var(--accent-soft)]" : "border-line group-hover:border-line-strong")}>
+                <ThemePreview kind={value} />
+              </span>
+              <span className={cn("flex items-center gap-1.5 px-0.5 text-[13px]", on ? "font-medium text-ink" : "text-ink-2")}>
+                <Icon className={cn("size-3.5", on ? "text-accent" : "text-ink-3")} />
+                {label}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </Card>
   );
@@ -107,9 +187,10 @@ function Notifications() {
     else if (next === "blocked") toast.error("Ton navigateur bloque les notifications pour ce site", { description: "Autorise-les dans les réglages du site, puis réessaie." });
   };
   return (
-    <Card className="flex items-center gap-3">
+    <Card className="flex items-start gap-3">
       <div className="min-w-0 flex-1">
-        <Title
+        <CardTitle
+          icon={<Bell />}
           hint={
             state === "unsupported"
               ? "Ce navigateur ne sait pas afficher de notifications."
@@ -119,14 +200,9 @@ function Notifications() {
           }
         >
           Notifications
-        </Title>
+        </CardTitle>
       </div>
-      {(state === "on" || state === "off") && (
-        <Button onClick={toggle} variant={state === "on" ? "secondary" : "primary"}>
-          {state === "on" ? <BellOff className="size-4" /> : <Bell className="size-4" />}
-          {state === "on" ? "Désactiver" : "Activer"}
-        </Button>
-      )}
+      {(state === "on" || state === "off") && <Switch checked={state === "on"} onChange={() => void toggle()} label="Notifications sur cet appareil" className="mt-1.5" />}
     </Card>
   );
 }
@@ -154,7 +230,9 @@ function Password() {
   return (
     <Card>
       <form onSubmit={change} className="flex flex-col gap-3">
-        <Title>Mot de passe</Title>
+        <CardTitle icon={<KeyRound />} hint="Pour te connecter sans le Compte Postmelo.">
+          Mot de passe
+        </CardTitle>
         <Field label="Mot de passe actuel">
           <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputClass} />
         </Field>
@@ -195,10 +273,12 @@ function Members() {
 
   return (
     <Card className="flex flex-col gap-4">
-      <Title hint="Chaque membre voit tous les canaux et peut écrire à tout le monde.">Membres</Title>
-      <ul className="flex flex-col gap-2">
+      <CardTitle icon={<Users />} hint="Chaque membre voit tous les canaux et peut écrire à tout le monde.">
+        Membres <span className="tabular ml-1 text-[13px] font-normal text-ink-3">{users.length}</span>
+      </CardTitle>
+      <ul className="-mx-2 flex flex-col">
         {users.map((u) => (
-          <li key={u.id} className="flex items-center gap-2.5">
+          <li key={u.id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-ink/[0.025]">
             <Avatar id={u.id} name={u.name} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13.5px] font-medium leading-tight">
@@ -207,12 +287,12 @@ function Members() {
               </span>
               <span className="block truncate text-[12px] leading-tight text-ink-3">{u.email}</span>
             </span>
-            <span className="text-[12px] text-ink-3">{u.role === "admin" ? "Administrateur" : "Membre"}</span>
+            <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", u.role === "admin" ? "bg-accent-soft text-accent" : "bg-ink/[0.06] text-ink-2")}>{u.role === "admin" ? "Administrateur" : "Membre"}</span>
           </li>
         ))}
       </ul>
       <form onSubmit={add} className="flex flex-col gap-3 border-t border-line pt-4">
-        <span className="text-[13px] font-medium">Ajouter un membre</span>
+        <span className="text-[13.5px] font-semibold">Ajouter un membre</span>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nom">
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={inputClass} />
@@ -240,14 +320,44 @@ function Session() {
     window.location.href = signOut ?? "/login";
   };
   return (
-    <Card className="flex items-center gap-3">
+    <Card className="flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
       <div className="min-w-0 flex-1">
-        <Title hint="Tu resteras connecté sur tes autres appareils.">Session</Title>
+        <CardTitle icon={<LogOut />} hint="Tu resteras connecté sur tes autres appareils.">
+          Session
+        </CardTitle>
       </div>
       <Button onClick={logout}>
         <LogOut className="size-4" />
         Se déconnecter
       </Button>
     </Card>
+  );
+}
+
+/** A tiny window in each theme: the sidebar, a few lines, an accent button. */
+function ThemePreview({ kind }: { kind: Theme }) {
+  const light = { bg: "#efede8", panel: "#fbfaf7", line: "rgba(23,22,20,0.1)", ink: "rgba(23,22,20,0.55)", accent: "#6f42e6" };
+  const dark = { bg: "#0f0f0e", panel: "#1a1918", line: "rgba(255,252,245,0.1)", ink: "rgba(243,241,236,0.5)", accent: "#a488ff" };
+  const pane = (c: typeof light, clip?: string) => (
+    <span className="absolute inset-0 flex gap-1.5 p-2" style={{ background: c.bg, clipPath: clip }}>
+      <span className="flex w-[28%] flex-col gap-1 pt-1">
+        <span className="h-1.5 w-3/4 rounded-full" style={{ background: c.accent }} />
+        <span className="h-1 w-full rounded-full" style={{ background: c.ink, opacity: 0.5 }} />
+        <span className="h-1 w-2/3 rounded-full" style={{ background: c.ink, opacity: 0.5 }} />
+        <span className="h-1 w-4/5 rounded-full" style={{ background: c.ink, opacity: 0.5 }} />
+      </span>
+      <span className="flex flex-1 flex-col gap-1.5 rounded-md p-1.5" style={{ background: c.panel, boxShadow: `inset 0 0 0 1px ${c.line}` }}>
+        <span className="h-1.5 w-1/2 rounded-full" style={{ background: c.ink }} />
+        <span className="h-1 w-full rounded-full" style={{ background: c.ink, opacity: 0.45 }} />
+        <span className="h-1 w-5/6 rounded-full" style={{ background: c.ink, opacity: 0.45 }} />
+        <span className="mt-auto h-2.5 w-8 self-end rounded-[3px]" style={{ background: c.accent }} />
+      </span>
+    </span>
+  );
+  return (
+    <span aria-hidden className="relative block aspect-[16/10] w-full">
+      {kind === "dark" ? pane(dark) : pane(light)}
+      {kind === "system" && pane(dark, "polygon(55% 0, 100% 0, 100% 100%, 45% 100%)")}
+    </span>
   );
 }

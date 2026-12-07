@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { tickupChannel } from "@/server/db";
 import { body, fail } from "@/server/http";
-import { eventText, postInProject, readProject, syncProjects, tickupToken, tickupTokenProblem, validBearer } from "@/server/tickup";
+import { eventText, postInProject, readProject, syncProjects, tickupToken, tickupTokenProblem, validBearer } from "@/server/tickup-events";
 import { withinRate } from "@/server/webhook";
 
 export const dynamic = "force-dynamic";

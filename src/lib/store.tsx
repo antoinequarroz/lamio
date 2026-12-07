@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { setAppBadge } from "./notifications";
 import { toast } from "sonner";
 import type { AppState, Conversation, ServerEvent, User } from "./types";
 import { api, APP_NAME } from "./utils";
@@ -97,14 +98,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       source.onmessage = (e) => {
         const event = JSON.parse(e.data) as ServerEvent;
         if (event.type === "refresh") return void reload();
+        // The badge of the Mails tab follows the inbox.
+        if (event.type === "mail") void reload();
         if (event.type === "message") {
-          const { conversationId, id, userId, mentionIds } = event.message;
+          const { conversationId, id, userId, mentionIds, parentId, body, createdAt, files, call } = event.message;
           const reading = conversationId === active.current && !document.hidden;
           const counts = !reading && userId !== meId.current;
           const mentioned = counts && mentionIds.includes(meId.current);
           // A direct message from someone new: the conversation is not in the list yet.
           if (!known.current.has(conversationId)) void reload();
-          setState((s) => s && { ...s, conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, lastMessageId: Math.max(c.lastMessageId, id), unread: counts ? c.unread + 1 : c.unread, mentions: mentioned ? c.mentions + 1 : c.mentions } : c)) });
+          setState((s) => s && { ...s, conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, lastMessageId: Math.max(c.lastMessageId, id), last: parentId ? c.last : { userId, body: body.slice(0, 160), at: createdAt, files: files.length, call: !!call }, unread: counts ? c.unread + 1 : c.unread, mentions: mentioned ? c.mentions + 1 : c.mentions } : c)) });
         }
         listeners.current.forEach((fn) => fn(event));
       };
@@ -130,9 +133,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const unread = state?.conversations.reduce((n, c) => n + c.unread, 0) ?? 0;
+  const mailUnread = state?.mail?.unread ?? 0;
   useEffect(() => {
     document.title = unread ? `(${unread}) ${APP_NAME}` : APP_NAME;
   }, [unread]);
+  // The app's icon counts the unread messages and the unread mails of the inbox.
+  useEffect(() => setAppBadge(unread + mailUnread), [unread, mailUnread]);
 
   const store = useMemo<Store | null>(() => {
     if (!state) return null;
