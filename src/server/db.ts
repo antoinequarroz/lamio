@@ -194,6 +194,7 @@ export function db() {
       last_used_at text
     );
     -- TickUp: the channel of each of its projects, where the "TickUp" account posts what happens in it.
+    -- StickUp's single channel (#tableaux) is kept here too, under the key "stickup:tableaux".
     -- Deleting the channel forgets the link: the project's next message opens a new one.
     create table if not exists tickup_channels (
       project_id text primary key,
@@ -775,16 +776,20 @@ export const deleteWebhook = (id: string) => db().prepare("delete from webhooks 
 
 // ---- TickUp: a channel per project
 
-const TICKUP_BOT_EMAIL = "tickup@integration.invalid";
-
-/** The account TickUp posts with (a bot, like a webhook's), created the first time. */
-export function tickupBot(): { id: string; created: boolean } {
-  const found = db().prepare("select id from users where email = ? and bot = 1").get(TICKUP_BOT_EMAIL) as { id: string } | undefined;
+/** The account a tool of the suite posts with (a bot, like a webhook's), created the first time. */
+function integrationBot(email: string, name: string): { id: string; created: boolean } {
+  const found = db().prepare("select id from users where email = ? and bot = 1").get(email) as { id: string } | undefined;
   if (found) return { id: found.id, created: false };
   const id = newId();
-  db().prepare("insert into users (id, email, name, role, salt, password_hash, created_at, bot) values (?, ?, 'TickUp', 'member', ?, '', ?, 1)").run(id, TICKUP_BOT_EMAIL, crypto.randomBytes(16).toString("hex"), now());
+  db().prepare("insert into users (id, email, name, role, salt, password_hash, created_at, bot) values (?, ?, ?, 'member', ?, '', ?, 1)").run(id, email, name, crypto.randomBytes(16).toString("hex"), now());
   return { id, created: true };
 }
+
+/** The account TickUp posts with. */
+export const tickupBot = () => integrationBot("tickup@integration.invalid", "TickUp");
+
+/** The account StickUp posts with, in #tableaux. */
+export const stickupBot = () => integrationBot("stickup@integration.invalid", "StickUp");
 
 /** The channel of this TickUp project, if it has one. */
 export const tickupChannel = (projectId: string) => (db().prepare("select conversation_id from tickup_channels where project_id = ?").get(projectId) as { conversation_id: string } | undefined)?.conversation_id ?? null;
